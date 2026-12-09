@@ -19,7 +19,6 @@
  *     greeting:        'أهلاً، أنا ماجد',
  *     courseUrl:       'https://engosoft.com/shop/the-freelance-masterclass-2056',
  *     promoCode:       'free100',    // كود عرض الزوار (دورة مجانية)
- *     discountCode:    'engo20',     // كود خصم 20% على أي دورة — عند الدفع عبر بوابة كاشير فقط
  *     teaserDelay:    3500,      // ms before the attention bubble appears
  *     teaserRotate:    9000,      // ms between teaser messages
  *     teasers:         [{ html, link, linkText, code, codeLabel, botMessage, botMessageLabel, showOn, showOnSelector, guestOnly, loggedInOnly }]
@@ -35,8 +34,7 @@
  *       // showOnText: string | string[] — يظهر لو كلمة منهم موجودة في عنوان الصفحة أو الـ h1 أو
  *       //            الـ breadcrumb (مثلاً 'ميكانيك' أو 'HVAC') — مفيد لما رابط القسم مش ثابت.
  *       // activeFrom / activeUntil: تاريخ ISO — التيزر يظهر في الفترة دي بس (عروض بمدة محدّدة).
- *       // priority: true — يظهر أول واحد قبل أي تيزر تاني (تيزر الحملة).
- *       // discount: true — تيزر خصم 20%؛ بيختفي طول ما حملة (زي الجمعة البيضاء) شغّالة.
+ *       // priority: true — يظهر أول واحد قبل أي تيزر تاني.
  *       // ملاحظة: التيزر المستهدَف المطابق للصفحة بيظهر قبل التيزرات العامة (زي الترحيب).
  *       // botMessage / botMessageLabel: زرار يفتح الشات ويبعت رسالة جاهزة للبوت (يشغّل فلو المبيعات).
  *       // {{course}} داخل html أو botMessage يتحوّل تلقائيًا لاسم الكورس المقروء من الصفحة الحالية.
@@ -55,7 +53,7 @@
   window.__majedWidgetLoaded = true;
 
   // bump on every release; AVATAR_VERSION = sha256[0:16] of public/majed-avatar.png
-  var WIDGET_VERSION = '4.13.0';
+  var WIDGET_VERSION = '4.14.0';
   var AVATAR_VERSION = 'a73382e0227f2703';
   var ODOO_AVATAR_PATH = '/ai_user_context_webhook/static/src/img/majed-avatar.png';
 
@@ -89,15 +87,12 @@
   // تسجيل صوتي: يظهر زرار المايك فقط لو Deepgram متفعّل في البريدج (SCFG.voice) أو مفعّل من الصفحة.
   var VOICE_ON = SCFG.voice === true || CFG.voice === true;
   var COURSE_URL = CFG.courseUrl || SCFG.courseUrl || 'https://engosoft.com/shop/the-freelance-masterclass-2056';
-  // صفحة المتجر (كل الدورات) — وجهة زر «تصفّح الدورات» في تيزر خصم 20%
+  // صفحة المتجر (كل الدورات) — وجهة زر «تصفّح الدورات»
   var SHOP_URL = CFG.shopUrl || SCFG.shopUrl || 'https://engosoft.com/shop';
   var PROMO_CODE = CFG.promoCode || SCFG.promoCode || 'free100';
-  // كود خصم 20% على أي دورة — شغّال مع بوابة الدفع «كاشير» بس، فكل بوب-أب بيذكر الشرط ده.
-  // قابل للتخصيص من الصفحة أو Railway env (MAJED_DISCOUNT_CODE).
-  var DISCOUNT_CODE = CFG.discountCode || SCFG.discountCode || 'engo20';
-  // كود زرار النسخ في تيزر معيّن: القيمة المحدّدة له لو موجودة — حتى لو فاضية (= من غير زرار كود) —
-  // وإلا كود الخصم العام.
-  function tzCode(v) { return v != null ? v : DISCOUNT_CODE; }
+  // خصم 20% (engo20) اتلغى — مفيش كود خصم افتراضي في أي بوب-أب. زرار نسخ الكود بيظهر بس
+  // لو تيزر معيّن اتحدّد له code (من الصفحة أو Railway).
+  function tzCode(v) { return v || ''; }
   var TZ_DELAY = Number(CFG.teaserDelay) > 0 ? Number(CFG.teaserDelay) : 3500;
   var TZ_ROTATE = Number(CFG.teaserRotate) > 2000 ? Number(CFG.teaserRotate) : 9000;
   var MAX_FILE_MB = 10;
@@ -114,7 +109,7 @@
   };
 
   // تيزر صفحة الكورس — قابل للتخصيص بالكامل من Railway env vars (عبر SCFG.courseTeaser)
-  // بيظهر لأي زائر على صفحة كورس مفردة (مسجّل أو لا) بفكرة «مساعدة الشراء» + خصم 20% بكود engo20 عبر كاشير.
+  // بيظهر لأي زائر على صفحة كورس مفردة (مسجّل أو لا) بفكرة «مساعدة الشراء».
   // مهم: المقصود صفحة الدورة الواحدة (مثال: /shop/the-freelance-masterclass-2056)،
   // مش قائمة المتجر العامة (/shop). عشان كده بنعتمد على علامتين معًا:
   //  1) showOnSelector على عنصر صفحة المنتج المفردة في Odoo (تفاصيل المنتج/الفورم الرئيسي)
@@ -130,34 +125,15 @@
     showOn: ct.showOn != null ? ct.showOn : ['/shop/', '/course/', '/training_package/'],
     excludeOn: ct.excludeOn != null ? ct.excludeOn : SHOP_FLOW_EXCLUDE,
     showOnSelector: ct.showOnSelector || '#product_details, #product_detail, .js_main_product',
-    discount: true,
-    html: ct.html || '🛒 هل تحتاج مساعدة في شراء «{{course}}»؟<br/>لديك خصم <b>20%</b> بالكود عند الدفع عبر <b>كاشير</b> 👇',
-    botMessage: ct.botMessage || 'أحتاج مساعدة في شراء دورة «{{course}}»، ولديّ كود خصم ' + DISCOUNT_CODE + ' للدفع عبر كاشير.',
+    html: ct.html || '🛒 هل تحتاج مساعدة في شراء «{{course}}»؟<br/>ماجد جاهز يجاوب على أسئلتك ويساعدك تكمّل التسجيل 👇',
+    botMessage: ct.botMessage || 'أحتاج مساعدة في شراء دورة «{{course}}».',
     botMessageLabel: ct.botMessageLabel || '💬 ساعدني في الشراء',
     code: tzCode(ct.code),
-    codeLabel: ct.codeLabel || 'كود الخصم ' + tzCode(ct.code),
+    codeLabel: ct.codeLabel || '',
     en: ct.en || {
-      html: '🛒 Need help buying «{{course}}»?<br/>You get <b>20%</b> off with the code when paying via <b>Kashier</b> 👇',
-      botMessage: 'I need help buying the course «{{course}}», and I have discount code ' + DISCOUNT_CODE + ' for paying via Kashier.',
-      botMessageLabel: '💬 Help me buy',
-      codeLabel: 'Discount code ' + tzCode(ct.code)
-    }
-  };
-
-  // صفحات الـSales Page / العروض — نفس خصم كاشير.
-  var SALES_TEASER = {
-    showOn: ['/special-offer/', '/sales-page', '/sales_page', '/sales/'],
-    discount: true,
-    html: '💳 ادفع عبر بوابة <b>كاشير</b> واحصل على خصم <b>20%</b><br/>كود الخصم: <b>' + DISCOUNT_CODE + '</b>',
-    botMessage: 'أريد الدفع عبر بوابة كاشير والحصول على خصم 20%، كيف أستخدم كود ' + DISCOUNT_CODE + '؟',
-    botMessageLabel: '💳 اعرف طريقة الدفع والخصم',
-    code: DISCOUNT_CODE,
-    codeLabel: 'كود الخصم ' + DISCOUNT_CODE,
-    en: {
-      html: '💳 Pay via <b>Kashier</b> and get <b>20% off</b><br/>Promo code: <b>' + DISCOUNT_CODE + '</b>',
-      botMessage: 'I want to pay via Kashier and get the 20% discount. How do I apply ' + DISCOUNT_CODE + '?',
-      botMessageLabel: '💳 Payment & discount',
-      codeLabel: 'Promo code ' + DISCOUNT_CODE
+      html: '🛒 Need help buying «{{course}}»?<br/>Majed is here to answer your questions and help you enroll 👇',
+      botMessage: 'I need help buying the course «{{course}}».',
+      botMessageLabel: '💬 Help me buy'
     }
   };
 
@@ -169,17 +145,15 @@
     showOn: st.showOn != null ? st.showOn : ['/shop', '/course'],
     excludeOn: st.excludeOn != null ? st.excludeOn : SHOP_FLOW_EXCLUDE,
     excludeOnSelector: st.excludeOnSelector != null ? st.excludeOnSelector : '#product_details, #product_detail, .js_main_product',
-    discount: true,
-    html: st.html || 'هل تحب أن أساعدك في اختيار الدورة المناسبة لك؟ 🎯<br/>وهناك خصم <b>20%</b> عند الدفع عبر <b>كاشير</b> 👇',
-    botMessage: st.botMessage || 'هل يمكنك مساعدتي في اختيار الدورة المناسبة لي من دوراتكم؟ وقد سمعت أن هناك خصم 20% عند الدفع عبر كاشير.',
+    html: st.html || 'هل تحب أن أساعدك في اختيار الدورة المناسبة لك؟ 🎯',
+    botMessage: st.botMessage || 'هل يمكنك مساعدتي في اختيار الدورة المناسبة لي من دوراتكم؟',
     botMessageLabel: st.botMessageLabel || '🎯 ساعدني في الاختيار',
     code: tzCode(st.code),
-    codeLabel: st.codeLabel || 'كود الخصم ' + tzCode(st.code),
+    codeLabel: st.codeLabel || '',
     en: st.en || {
-      html: 'Would you like me to help you choose the right course? 🎯<br/>And there\'s <b>20% off</b> when paying via <b>Kashier</b> 👇',
-      botMessage: 'Can you help me choose the right course from your catalog? I heard there\'s 20% off when paying via Kashier.',
-      botMessageLabel: '🎯 Help me choose',
-      codeLabel: 'Discount code ' + tzCode(st.code)
+      html: 'Would you like me to help you choose the right course? 🎯',
+      botMessage: 'Can you help me choose the right course from your catalog?',
+      botMessageLabel: '🎯 Help me choose'
     }
   };
   // ── تيزرات مخصّصة لكل صفحة (ماجد يظهر بسياق الصفحة اللي العميل واقف عليها) ──
@@ -217,21 +191,19 @@
     }
   };
 
-  // صفحة السلة — تشجيع إتمام الطلب + كود الخصم (عبر كاشير)
+  // صفحة السلة — تشجيع إتمام الطلب
   var crt = SCFG.cartTeaser || {};
   var CART_TEASER = {
     showOn: crt.showOn != null ? crt.showOn : ['/shop/cart'],
-    discount: true,
-    html: crt.html || '🛒 تفصلك خطوة واحدة عن إتمام طلبك!<br/>هل تحتاج مساعدة؟ ولديك <b>خصم 20%</b> عند الدفع عبر <b>كاشير</b> 👇',
-    botMessage: crt.botMessage || 'أنا في سلة الشراء وأرغب في إتمام الطلب، هل يمكنك مساعدتي؟ وكيف أستخدم كود الخصم مع كاشير؟',
+    html: crt.html || '🛒 تفصلك خطوة واحدة عن إتمام طلبك!<br/>هل تحتاج مساعدة؟ 👇',
+    botMessage: crt.botMessage || 'أنا في سلة الشراء وأرغب في إتمام الطلب، هل يمكنك مساعدتي؟',
     botMessageLabel: crt.botMessageLabel || '🛒 ساعدني في الإتمام',
     code: tzCode(crt.code),
-    codeLabel: crt.codeLabel || 'كود الخصم ' + tzCode(crt.code),
+    codeLabel: crt.codeLabel || '',
     en: crt.en || {
-      html: '🛒 You\'re one step away from completing your order!<br/>Need help? You have <b>20% off</b> when paying via <b>Kashier</b> 👇',
-      botMessage: 'I\'m in the cart and want to complete my order, can you help me? How do I use the discount code with Kashier?',
-      botMessageLabel: '🛒 Help me checkout',
-      codeLabel: 'Discount code ' + tzCode(crt.code)
+      html: '🛒 You\'re one step away from completing your order!<br/>Need help? 👇',
+      botMessage: 'I\'m in the cart and want to complete my order, can you help me?',
+      botMessageLabel: '🛒 Help me checkout'
     }
   };
 
@@ -243,8 +215,7 @@
     html: pmt.html || '💳 محتار في طريقة الدفع؟<br/>أوضّح لك الفرق بين <b>Kashier</b> و<b>Apple Pay</b> و<b>Tap</b> وأيها أنسب لك',
     botMessage: pmt.botMessage || 'أنا في صفحة الدفع ومحتار بين طرق الدفع (Kashier / Apple Pay / PayPal / Tap)، هل يمكنك توضيح الفرق بينها وأيها أنسب لي؟',
     botMessageLabel: pmt.botMessageLabel || '💳 وضّح لي طرق الدفع',
-    // مفيش كود خصم على صفحة الدفع (طلب العميل) — التيزر بيشرح طرق الدفع بس.
-    // قابل لإعادة التفعيل من Railway عبر MAJED_PAYMENT_TEASER_CODE لو احتجت.
+    // مفيش كود خصم على صفحة الدفع — التيزر بيشرح طرق الدفع بس.
     code: pmt.code || '',
     codeLabel: pmt.codeLabel || '',
     en: pmt.en || {
@@ -325,17 +296,6 @@
         botMessage: 'I\'d like to join and start my learning journey, what are the steps?',
         botMessageLabel: '✨ Join us'
       } }
-    ),
-    shopMotivation(
-      '🎉 خصم <b>20%</b> على <b>جميع الدورات</b> عند الدفع عبر <b>كاشير</b>!<br/>اغتنم الفرصة قبل انتهائها',
-      'سمعت أن هناك خصم 20% على جميع الدورات عند الدفع عبر كاشير، كيف أستفيد منه؟',
-      '🏷️ استفد من الخصم',
-      { discount: true, code: DISCOUNT_CODE, codeLabel: 'كود الخصم ' + DISCOUNT_CODE, en: {
-        html: '🎉 <b>20%</b> off <b>all courses</b> when paying via <b>Kashier</b>!<br/>Grab the offer before it ends',
-        botMessage: 'I heard there\'s 20% off all courses when paying via Kashier, how do I use it?',
-        botMessageLabel: '🏷️ Get the discount',
-        codeLabel: 'Discount code ' + DISCOUNT_CODE
-      } }
     )
   ];
 
@@ -363,20 +323,6 @@
         botMessage: 'I\'d like to complete the purchase and start learning right away, what are the steps?',
         botMessageLabel: '🚀 Complete purchase'
       }
-    },
-    {
-      showOn: ['/shop/cart'],
-      discount: true,
-      html: '🎉 خصم <b>20%</b> بانتظارك عند الدفع عبر <b>كاشير</b>!<br/>أكمل طلبك واستفد من العرض قبل انتهائه',
-      botMessage: 'هناك خصم 20% عند الدفع عبر كاشير وأريد الاستفادة منه على طلبي في السلة، كيف أطبّقه؟',
-      botMessageLabel: '🏷️ استفد من الخصم',
-      code: DISCOUNT_CODE, codeLabel: 'كود الخصم ' + DISCOUNT_CODE,
-      en: {
-        html: '🎉 <b>20%</b> off is waiting when you pay via <b>Kashier</b>!<br/>Complete your order and use the offer before it ends',
-        botMessage: 'There\'s 20% off when paying via Kashier and I want to use it on my cart order, how do I apply it?',
-        botMessageLabel: '🏷️ Get the discount',
-        codeLabel: 'Discount code ' + DISCOUNT_CODE
-      }
     }
   ];
 
@@ -399,15 +345,37 @@
           linkText: 'Course link', codeLabel: 'Promo code'
         }
       },
+      // ── بوب-أبات عامة (كل الصفحات) — بتتبدّل مع رسالة الترحيب ──
       {
-        // خصم 20% على أي دورة عبر كاشير — يظهر بعد تسجيل الدخول فقط (للعملاء المسجّلين)
-        loggedInOnly: true,
-        discount: true,
-        html: '🎉 خصم <b>20%</b> على <b>أي دورة</b> عند الدفع عبر <b>كاشير</b>!<br/>استخدم هذا الكود عند الشراء 👇',
-        link: SHOP_URL, linkText: 'تصفّح الدورات', code: DISCOUNT_CODE, codeLabel: 'كود الخصم ' + DISCOUNT_CODE,
+        html: '🎓 <b>تدور على دورة تطوّر مهاراتك؟</b><br/>اكتشف دورات إنجوسوفت في المجالات الهندسية والإدارية، واختَر الدورة المناسبة لأهدافك المهنية.',
+        link: SHOP_URL, linkText: 'تصفّح الدورات',
+        botMessage: 'أبغى أطوّر مهاراتي، ساعدني أختار الدورة المناسبة لأهدافي المهنية.',
+        botMessageLabel: '💬 خلّ ماجد يساعدك',
         en: {
-          html: '🎉 <b>20%</b> off <b>any course</b> when paying via <b>Kashier</b>!<br/>Use this code at checkout 👇',
-          linkText: 'Browse courses', codeLabel: 'Promo code ' + DISCOUNT_CODE
+          html: '🎓 <b>Looking for a course to grow your skills?</b><br/>Explore Engosoft courses in engineering and management, and pick the one that fits your career goals.',
+          linkText: 'Browse courses',
+          botMessage: 'I want to grow my skills, help me choose the right course for my career goals.',
+          botMessageLabel: '💬 Let Majed help'
+        }
+      },
+      {
+        html: '🚀 <b>وش خطوتك الجاية في مسارك المهني؟</b><br/>سواء كنت تطمح لشهادة مهنية أو تبغى تطوّر مهاراتك، ماجد موجود يساعدك تختار الدورة المناسبة.',
+        link: SHOP_URL, linkText: 'اكتشف دوراتنا',
+        botMessage: 'أبغى أعرف وش الدورة أو الشهادة المهنية المناسبة لخطوتي الجاية في مساري المهني.',
+        botMessageLabel: '💬 اسأل ماجد',
+        en: {
+          html: '🚀 <b>What\'s your next career step?</b><br/>Whether you\'re after a professional certificate or want to grow your skills, Majed is here to help you choose the right course.',
+          linkText: 'Explore our courses',
+          botMessage: 'I want to know which course or professional certificate fits my next career step.',
+          botMessageLabel: '💬 Ask Majed'
+        }
+      },
+      {
+        html: '✨ <b>خلّ خطوتك المهنية تبدأ هنا!</b><br/>اكتشف دورات إنجوسوفت، وابدأ تطوّر مهاراتك وتحقق أهدافك المهنية.',
+        link: SHOP_URL, linkText: 'تصفّح الدورات',
+        en: {
+          html: '✨ <b>Let your career step start here!</b><br/>Explore Engosoft courses, grow your skills and reach your career goals.',
+          linkText: 'Browse courses'
         }
       },
       SIGNUP_TEASER,
@@ -416,70 +384,9 @@
       PAYMENT_TEASER,
       COMPANY_TEASER,
       ABOUT_TEASER,
-      SALES_TEASER,
       COURSE_TEASER,
       CATALOG_TEASER
     ].concat(SHOP_MOTIVATION_TEASERS, CART_MOTIVATION_TEASERS);
-
-  // ── حملة الجمعة البيضاء 🛍️ — بوب-أب «الخمسين خمسين» على كل الصفحات ──
-  // بيظهر أول واحد (priority) قبل أي بوب-أب تاني، وطول ما الحملة شغّالة بتختفي بوب-أبات خصم 20%
-  // (كل تيزر عليه discount:true) لأن كود engo20 متوقف مؤقتًا.
-  // إنهاء الحملة من Railway بدون تعديل كود: MAJED_CAMPAIGN_ENABLED=false → Redeploy، وبوب-أبات
-  // الـ 20% بترجع لوحدها. النص: MAJED_CAMPAIGN_TEASER_HTML / _MSG / _LABEL، والرابط: MAJED_CAMPAIGN_URL.
-  var cpt = SCFG.campaignTeaser || {};
-  var CAMPAIGN_ON = SCFG.campaign !== false && CFG.campaign !== false;
-  var CAMPAIGN_TEASER = {
-    priority: true,
-    html: cpt.html || '🛍️ لا تفوّت عروض <b>الجمعة البيضاء</b> من إنجوسوفت<br/><b>جمعة تُغيّر مَسارك</b><br/>عرض الخمسين خمسين.. <b>50% خصم</b>، <b>50% كاش باك</b> دورات مسجلة',
-    botMessage: cpt.botMessage || 'أريد معرفة تفاصيل عرض الجمعة البيضاء «الخمسين خمسين»: 50% خصم و50% كاش باك.',
-    botMessageLabel: cpt.botMessageLabel || '🛍️ اعرف تفاصيل العرض',
-    link: cpt.link || SHOP_URL,
-    linkText: 'تصفّح الدورات',
-    en: cpt.en || {
-      html: '🛍️ Don\'t miss Engosoft\'s <b>Black Friday</b> offers<br/><b>A Friday that changes your path</b><br/>The 50/50 offer: <b>50% off</b> live courses, <b>50% cashback</b> on recorded courses',
-      botMessage: 'I want to know the details of the Black Friday 50/50 offer: 50% off and 50% cashback.',
-      botMessageLabel: '🛍️ Offer details',
-      linkText: 'Browse courses'
-    }
-  };
-  if (CAMPAIGN_ON) {
-    TEASERS = [CAMPAIGN_TEASER].concat(TEASERS.filter(function (t) { return !t.discount; }));
-  }
-
-  // ── «جمعة مهندس الميكانيكا» ⚙️ — خصم 90% على أي دورة ميكانيكا مسجّلة لمدة 24 ساعة ──
-  // بيظهر في الصفحة الرئيسية وصفحات الميكانيكا بس، وأول واحد (قبل بوب-أب الجمعة البيضاء).
-  // صفحة الميكانيكا = رابطها فيه كلمة من MECH_URL_HINTS، أو عنوانها/الـ h1/الـ breadcrumb فيه كلمة من
-  // MECH_TEXT_HINTS (قسم الميكانيكا أو صفحة دورة HVAC / Fire Fighting / Plumbing ...).
-  // من Railway: MAJED_MECH_FRIDAY_ENABLED=false بيوقفه، MAJED_MECH_FRIDAY_UNTIL (ISO) بيخفيه لوحده بعد
-  // الـ 24 ساعة، MAJED_MECH_FRIDAY_TEASER_SHOWON / MAJED_MECH_FRIDAY_TEXT لروابط/كلمات صفحات الميكانيكا،
-  // MAJED_MECH_FRIDAY_URL لزرار الرابط، وMAJED_MECH_FRIDAY_TEASER_HTML / _MSG / _LABEL للنص.
-  var MECH_URL_HINTS = ['mechanic', 'ميكانيك', 'hvac', 'fire-fighting', 'firefighting', 'plumbing', 'medical-gas'];
-  var MECH_TEXT_HINTS = ['ميكانيك', 'mechanical', 'hvac', 'تكييف', 'fire fighting', 'firefighting',
-    'مكافحة الحريق', 'plumbing', 'سباكة', 'medical gas', 'غازات طبية', 'piping', 'pumps', 'مضخات'];
-  var mft = SCFG.mechFridayTeaser || {};
-  var MECH_FRIDAY_ON = SCFG.mechFriday !== false && CFG.mechFriday !== false;
-  var MECH_FRIDAY_TEASER = {
-    priority: true,
-    showOnHome: true,
-    showOn: mft.showOn != null ? mft.showOn : MECH_URL_HINTS,
-    showOnText: mft.showOnText != null ? mft.showOnText : MECH_TEXT_HINTS,
-    activeFrom: mft.activeFrom,
-    activeUntil: mft.activeUntil,
-    html: mft.html || '⚙️ اسأل عن <b>جمعة مهندس الميكانيكا</b>..<br/>خصم <b>90%</b> على أي دورة ميكانيكا مسجّلة لمدة <b>24 ساعة</b>',
-    botMessage: mft.botMessage || 'أريد معرفة تفاصيل عرض «جمعة مهندس الميكانيكا»: خصم 90% على أي دورة ميكانيكا مسجّلة لمدة 24 ساعة.',
-    botMessageLabel: mft.botMessageLabel || '⚙️ اسأل عن العرض',
-    link: mft.link || SHOP_URL,
-    linkText: mft.link ? 'دورات الميكانيكا' : 'تصفّح الدورات',
-    code: mft.code,
-    codeLabel: mft.codeLabel,
-    en: mft.en || {
-      html: '⚙️ Ask about <b>Mechanical Engineer Friday</b>..<br/><b>90% off</b> any recorded mechanical course for <b>24 hours</b>',
-      botMessage: 'I want to know the details of the «Mechanical Engineer Friday» offer: 90% off any recorded mechanical course for 24 hours.',
-      botMessageLabel: '⚙️ Ask about the offer',
-      linkText: mft.link ? 'Mechanical courses' : 'Browse courses'
-    }
-  };
-  if (MECH_FRIDAY_ON) TEASERS = [MECH_FRIDAY_TEASER].concat(TEASERS);
 
   // ---------- state ----------
   var convId = null, es = null, started = false, userData = {};

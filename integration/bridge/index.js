@@ -250,8 +250,6 @@ function buildWidgetServerConfig() {
     }
   }
   if (process.env.MAJED_PROMO_CODE) cfg.promoCode = process.env.MAJED_PROMO_CODE;
-  // the 20% discount code (engo20 by default) — valid only when paying via Kashier.
-  if (process.env.MAJED_DISCOUNT_CODE) cfg.discountCode = process.env.MAJED_DISCOUNT_CODE;
   if (process.env.MAJED_COURSE_URL) cfg.courseUrl = process.env.MAJED_COURSE_URL;
   if (process.env.MAJED_SHOP_URL) cfg.shopUrl = process.env.MAJED_SHOP_URL;
   // contact buttons in the widget (WhatsApp + email) — Railway wins over the Odoo page values
@@ -306,22 +304,6 @@ function buildWidgetServerConfig() {
   if (company) cfg.companyTeaser = company;
   const about = pageTeaser('MAJED_ABOUT_TEASER');
   if (about) cfg.aboutTeaser = about;
-  // current campaign (Black Friday «الخمسين خمسين»): its popup shows first on every page and the
-  // 20% engo20 popups are hidden while it runs. MAJED_CAMPAIGN_ENABLED=false ends it.
-  if ((process.env.MAJED_CAMPAIGN_ENABLED || '').toLowerCase() === 'false') cfg.campaign = false;
-  const campaign = pageTeaser('MAJED_CAMPAIGN_TEASER') || {};
-  if (process.env.MAJED_CAMPAIGN_URL) campaign.link = process.env.MAJED_CAMPAIGN_URL;
-  if (Object.keys(campaign).length) cfg.campaignTeaser = campaign;
-  // «جمعة مهندس الميكانيكا» (90% off any recorded mechanical course for 24 hours): its popup shows
-  // first on the home page and the mechanical pages. MAJED_MECH_FRIDAY_ENABLED=false ends it, and
-  // MAJED_MECH_FRIDAY_FROM / _UNTIL (ISO dates) limit it to the offer's 24 hours.
-  if ((process.env.MAJED_MECH_FRIDAY_ENABLED || '').toLowerCase() === 'false') cfg.mechFriday = false;
-  const mech = pageTeaser('MAJED_MECH_FRIDAY_TEASER') || {};
-  if (process.env.MAJED_MECH_FRIDAY_TEXT) mech.showOnText = splitList(process.env.MAJED_MECH_FRIDAY_TEXT);
-  if (process.env.MAJED_MECH_FRIDAY_URL) mech.link = process.env.MAJED_MECH_FRIDAY_URL;
-  if (process.env.MAJED_MECH_FRIDAY_FROM) mech.activeFrom = process.env.MAJED_MECH_FRIDAY_FROM;
-  if (process.env.MAJED_MECH_FRIDAY_UNTIL) mech.activeUntil = process.env.MAJED_MECH_FRIDAY_UNTIL;
-  if (Object.keys(mech).length) cfg.mechFridayTeaser = mech;
   // voice input toggle — only advertise the mic button when a Deepgram key is set.
   if (config.deepgramApiKey) cfg.voice = true;
   return cfg;
