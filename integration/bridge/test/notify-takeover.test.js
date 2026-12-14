@@ -44,6 +44,12 @@ const handoff = compose('handoff', { reason: 'تحويل لتيم 2', summary: '
 assert.ok(handoff.subject.includes('تحويل لتيم 2'));
 assert.ok(handoff.text.includes('العميل لم يصله رابط إعادة التعيين'));
 
+const complaint = compose('handoff', { reason: 'تحويل لتيم 2', category: 'complaint', summary: 'شكوى: الشهادة لم تصل' });
+assert.ok(complaint.text.includes('النوع: شكوى'));
+const sales = compose('handoff', { reason: 'تحويل لتيم 2', category: 'sales' });
+assert.ok(sales.text.includes('النوع: مبيعات'));
+assert.ok(!handoff.text.includes('النوع'), 'Botpress handoffs (no category) are unchanged');
+
 const live = compose('live_chat', { name: 'أحمد', message: 'عايز مساعدة', convId: 9001 });
 assert.ok(live.subject.includes('أحمد'));
 assert.ok(live.text.includes('عايز مساعدة'));
@@ -66,6 +72,11 @@ assert.ok(live.text.includes('عايز مساعدة'));
   assert.strictEqual(requests.length, 1);
   assert.strictEqual(requests[0].body.kind, 'live_chat');
   assert.strictEqual(requests[0].options.headers['X-Notify-Token'], 'token');
+
+  await notify(config, 'handoff', { convId: 9001, reason: 'تحويل لتيم 2', category: 'complaint', to: ['complaints@example.com'] });
+  assert.strictEqual(requests[1].body.category, 'complaint');
+  assert.deepStrictEqual(requests[1].body.to, ['complaints@example.com']);
+  requests.pop();
 
   const disabled = await notify({ ...config, notifyOnLiveChat: false }, 'live_chat', {});
   assert.strictEqual(disabled.reason, 'disabled');

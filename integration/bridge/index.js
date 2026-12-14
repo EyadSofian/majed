@@ -28,6 +28,7 @@ const express = require('express');
 const axios = require('axios');
 const { notify } = require('./notify');
 const { extractAssignee, isHumanAgentReply, Takeover } = require('./takeover');
+const wakeelk = require('./wakeelk');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -154,7 +155,31 @@ const config = {
   notifyWebhookToken: process.env.NOTIFY_WEBHOOK_TOKEN || '',
   notifyOnLiveChat: (process.env.NOTIFY_ON_LIVE_CHAT || 'true').toLowerCase() !== 'false',
   notifyOnHandoff: (process.env.NOTIFY_ON_HANDOFF || 'true').toLowerCase() !== 'false',
+
+  // Which bot answers: "botpress" (default, Chat API) or "wakeelk" (Wakeelk Bridge API).
+  // Switching back is BRAIN=botpress + restart; Chatwoot and the widget do not change.
+  brain: String(process.env.BRAIN || 'botpress').trim().toLowerCase() === 'wakeelk' ? 'wakeelk' : 'botpress',
+  wakeelkApiUrl: (process.env.WAKEELK_API_URL || '').trim().replace(/\/+$/, ''), // includes /v1/bridge
+  wakeelkBridgeKey: (process.env.WAKEELK_BRIDGE_KEY || '').trim(), // wk_bridge_… — never logged
+  wakeelkHandoffTeamId: Number(process.env.WAKEELK_HANDOFF_TEAM_ID || 2) || 2,
+  // Idle follow-up after the bot's last reply (Wakeelk only; Botpress runs its own Timeout flow).
+  // 0 turns it off.
+  wakeelkIdleMs: minutesToMs(process.env.WAKEELK_TIMEOUT_MINUTES, 3),
+  // No default: the n8n webhook is unauthenticated, so its address is a secret kept in env only.
+  // Empty = the idle follow-up is still sent to the customer, but no lead is posted.
+  timeoutWebhookUrl: (process.env.MAJED_TIMEOUT_WEBHOOK_URL || '').trim(),
+  // Complaint handoffs also go to these mailboxes through the n8n notification (`to`).
+  complaintNotifyEmails: splitList(process.env.COMPLAINT_NOTIFY_EMAILS),
 };
+
+function minutesToMs(raw, fallback) {
+  const n = raw === undefined || String(raw).trim() === '' ? fallback : Number(raw);
+  return Math.max(0, Number.isFinite(n) ? n : fallback) * 60 * 1000;
+}
+
+if (String(process.env.BRAIN || '').trim() && !['botpress', 'wakeelk'].includes(String(process.env.BRAIN).trim().toLowerCase())) {
+  console.warn(`⚠ BRAIN="${process.env.BRAIN}" is not botpress or wakeelk — using botpress.`);
+}
 
 // Legacy var: if someone still sets BOTPRESS_WEBHOOK_URL, try to salvage a chat id
 // from a chat.botpress.cloud URL — and warn loudly if it points at the wrong product.
@@ -1028,7 +1053,9 @@ async function bpSendText(mapping, text) {
 const HANDOFF_RE = /\[\[\s*HANDOFF(?::(\d+))?\s*\]\]/i;
 const HANDOFF_SUMMARY_RE = /\[\[\s*HANDOFF(?::\d+)?\s*\]\][ \t]*(?:ملخص|summary)[ \t]*:[ \t]*([^\n]*)/i;
 
-async function performHandoff(cwConvId, teamId, { summary } = {}) {
+// `category` (complaint | sales) comes from the Wakeelk agent's handoff reason; Botpress handoffs
+// leave it out, so their notification is unchanged.
+async function performHandoff(cwConvId, teamId, { summary, category } = {}) {
   await cwSetStatus(cwConvId, 'open');
   convStatus.set(cwConvId, 'open');
   if (teamId) await cwAssign(cwConvId, { team_id: Number(teamId) });
@@ -1038,11 +1065,16 @@ async function performHandoff(cwConvId, teamId, { summary } = {}) {
     cwSendMessage(cwConvId, { content: `📝 ملخص ماجد للتحويل:\n${summary}`, messageType: 'outgoing', isPrivate: true })
       .catch((e) => console.warn('handoff summary note failed:', e.response?.status || e.message));
   }
+  const routing = {};
+  if (category) routing.category = category;
+  // n8n emails complaints to these mailboxes as well as the usual staff alert.
+  if (category === 'complaint' && config.complaintNotifyEmails.length) routing.to = config.complaintNotifyEmails;
   notify(config, 'handoff', {
     convId: cwConvId,
     convUrl: convUrl(cwConvId),
     reason: teamId ? `تحويل لتيم ${teamId}` : '',
     summary,
+    ...routing,
   }).catch((error) => console.warn('handoff notify failed:', error.message));
 }
 
@@ -1106,6 +1138,8 @@ async function returnConversationToBot(cwConvId, { agentAssigned } = {}) {
   await cwSetStatus(id, 'pending');
   convStatus.set(id, 'pending');
   disarmHandoffReturn(id);
+  // Wakeelk keeps its own handed-off state: give the conversation back to the agent as well.
+  if (useWakeelk()) await wkRelease(id, 'auto_return');
   console.log(`AUTO-RETURN conv ${id}: no agent reply within ${Math.round(config.autoReturnMs / 60000)}m → pending (bot resumes)`);
   if (config.autoReturnMessage) {
     try {
@@ -1294,9 +1328,12 @@ function normalizeBotMessages(payload) {
 // waiting on the Chatwoot round-trip. A stable `bp_id` (Botpress message id) is carried in
 // content_attributes so the reconnect/catchup replay (which reads Chatwoot) reproduces the
 // same widget id and de-dups correctly against the live push.
-async function handleBotReply(cwConvId, payload, bpMsgId) {
+//
+// `force` delivers even though Chatwoot is now open: a Wakeelk turn that hands off still sends its
+// own closing message ("سيتم تحويلك الآن…") after the handoff event. Later turns stay gated.
+async function handleBotReply(cwConvId, payload, bpMsgId, { force = false } = {}) {
   const status = await getConvStatus(cwConvId);
-  if (botPausedFor(cwConvId, status)) {
+  if (!force && botPausedFor(cwConvId, status)) {
     console.log(`SKIP queued bot reply (human handling) conv ${cwConvId}`);
     return;
   }
@@ -1512,6 +1549,11 @@ async function ensureBotpressUncached(cwConvId, { name, userData }) {
 // (that still happens on the first real message via forwardToBot), so bot behaviour is
 // unchanged. Skipped while an agent is handling (status=open) since the bot is muted then.
 function prewarmBotpress(cwConvId, status, ctx) {
+  // Wakeelk creates its conversation on the first message; only load the generation/flags early.
+  if (useWakeelk()) {
+    if (wkConfigured() && status !== 'open') wkState(cwConvId).catch(() => {});
+    return;
+  }
   if (!bpConfigured() || status === 'open') return;
   ensureBotpress(cwConvId, ctx).catch((e) =>
     console.warn(`prewarm botpress failed (cw ${cwConvId}):`, e.response?.status || e.message)
@@ -1553,6 +1595,18 @@ function contextSummary(userData) {
 
 // Trainee-context block, returned once per conversation (again only if the data changed).
 function ctxBlockIfChanged(mapping, cwConvId, userData) {
+  if (mapping.brain === 'wakeelk') {
+    // TODO(ADR-107): drop the text prefix once agents read user.attributes
+    // Wakeelk v2 agents do not read user.attributes yet, so the same facts ride in the text,
+    // starting with `isEnrolled: true|false`. Guests get `isEnrolled: false` once. The caller
+    // persists the signature (wk_ctx_sig) together with the welcome flag in one Chatwoot write.
+    const block = wakeelk.contextBlock(userData);
+    const sig = crypto.createHash('md5').update(block).digest('hex').slice(0, 12);
+    if (mapping.ctxSig === sig) return '';
+    mapping.ctxSig = sig;
+    console.log(`CTX → wakeelk (cw ${cwConvId}): ${block.slice(0, 100).replace(/\n/g, ' ')}`);
+    return block;
+  }
   const ctx = contextSummary(userData);
   if (!ctx) {
     if (!mapping.ctxSig) console.log(`CTX empty (cw ${cwConvId}) — guest, or Odoo /ai_webhook/user_context returned no data`);
@@ -1586,7 +1640,7 @@ function welcomeNoteIfNeeded(mapping, cwConvId) {
 }
 
 // Forward one customer message to Botpress (status-gated).
-async function forwardToBot(cwConvId, text, { name, userData }) {
+async function forwardToBot(cwConvId, text, { name, userData, cwMessageId }) {
   const id = String(cwConvId);
   if (config.notifyOnLiveChat && !notifiedLive.has(id)) {
     notifiedLive.add(id);
@@ -1599,6 +1653,7 @@ async function forwardToBot(cwConvId, text, { name, userData }) {
       convUrl: convUrl(cwConvId),
     }).catch((error) => console.warn('live chat notify failed:', error.message));
   }
+  if (useWakeelk()) return wkForward(cwConvId, { type: 'text', text }, { name, userData, cwMessageId });
   if (!bpConfigured()) {
     console.warn('SKIP Botpress (not configured) — set BOTPRESS_CHAT_WEBHOOK_ID');
     return;
@@ -1624,7 +1679,8 @@ async function forwardToBot(cwConvId, text, { name, userData }) {
 }
 
 // Forward a customer attachment to Botpress as a real media payload (status-gated).
-async function forwardMediaToBot(cwConvId, media, { name, userData }) {
+async function forwardMediaToBot(cwConvId, media, { name, userData, cwMessageId }) {
+  if (useWakeelk()) return wkForwardMedia(cwConvId, media, { name, userData, cwMessageId });
   if (!bpConfigured()) {
     console.warn('SKIP Botpress (not configured) — set BOTPRESS_CHAT_WEBHOOK_ID');
     return;
@@ -1656,6 +1712,272 @@ async function forwardMediaToBot(cwConvId, media, { name, userData }) {
   console.log(`SEND Botpress media (cw ${cwConvId} → bp ${mapping.bpConvId}): ${media.kind} ${title}`);
 }
 
+// ── Wakeelk Bridge API (BRAIN=wakeelk) ─────────────────────────────
+// Same Chatwoot + widget plumbing as Botpress; only the bot behind it changes.
+//   externalConversationId = cw-<cwConvId>-g<gen>, userId = cw-conv-<cwConvId>
+// `gen` is the AI-context generation, kept in the Chatwoot custom attribute wk_gen. Reusing a
+// Chatwoot thread for a "new conversation" bumps it (fresh Wakeelk conversation, same agent thread).
+// Each send streams the turn (SSE) and is processed in order: message.created → the reply path,
+// handoff.requested → performHandoff. Turns run off the request path, like Botpress replies.
+const WK_SEND_TIMEOUT_MS = 90 * 1000;
+const wkClient = wakeelk.createClient({
+  apiUrl: config.wakeelkApiUrl,
+  bridgeKey: config.wakeelkBridgeKey,
+  timeoutMs: WK_SEND_TIMEOUT_MS,
+});
+const wkStates = new Map(); // cwConvId -> state (see wkNewState)
+const wkLoading = new Map(); // cwConvId -> Promise<state>
+const wkResetting = new Map(); // cwConvId -> Promise while a context reset is written
+
+function useWakeelk() {
+  return config.brain === 'wakeelk';
+}
+function wkConfigured() {
+  return Boolean(config.wakeelkApiUrl && config.wakeelkBridgeKey);
+}
+
+function wkNewState(gen, attrs = {}) {
+  const noted = attrs.wk_noted_gen;
+  return {
+    brain: 'wakeelk',
+    gen,
+    ctxSig: attrs.wk_ctx_sig || '',
+    // the welcome note goes once per Wakeelk conversation (generation)
+    welcomeNoted: noted !== undefined && noted !== null && noted !== '' && String(noted) === String(gen),
+    lastSeq: 0,
+    seenEvents: lruSet(500),
+    seenMsgs: lruSet(500),
+    inflight: 0,
+    sendGate: Promise.resolve(),
+    idleTimer: null,
+    lastBotText: '',
+    contact: {},
+    lastActivity: Date.now(),
+    transient: false,
+  };
+}
+
+// Per-conversation state, recovered from Chatwoot custom attributes after a restart.
+async function wkState(cwConvId) {
+  const id = String(cwConvId);
+  const have = wkStates.get(id);
+  if (have) return have;
+  const pending = wkLoading.get(id);
+  if (pending) return pending;
+  const load = (async () => {
+    try {
+      const conv = await cwGetConversation(id);
+      const attrs = conv?.custom_attributes || conv?.payload?.custom_attributes || {};
+      const st = wkNewState(Number(attrs.wk_gen) || 0, attrs);
+      wkStates.set(id, st);
+      return st;
+    } catch (e) {
+      // Not cached: the next message retries the read instead of keeping a guessed generation.
+      console.warn(`wakeelk state read failed (cw ${id}):`, e.response?.status || e.message);
+      const st = wkNewState(0);
+      st.transient = true;
+      return st;
+    }
+  })().finally(() => wkLoading.delete(id));
+  wkLoading.set(id, load);
+  return load;
+}
+
+// New AI context on the same Chatwoot thread: wk_gen + 1, welcome note and context sent again.
+async function wkResetContext(cwConvId) {
+  const id = String(cwConvId);
+  const run = (async () => {
+    const st = await wkState(id);
+    wkCancelIdle(st);
+    const next = wkNewState(st.gen + 1);
+    next.contact = st.contact;
+    wkStates.set(id, next);
+    await cwSetConversationAttrs(id, { wk_gen: next.gen, wk_ctx_sig: '', wk_noted_gen: '' }).catch((e) =>
+      console.warn(`wakeelk gen persist failed (cw ${id}):`, e.response?.status || e.message)
+    );
+    console.log(`WAKEELK context reset cw ${id} → ${wakeelk.externalConversationId(id, next.gen)}`);
+    return next;
+  })().finally(() => wkResetting.delete(id));
+  wkResetting.set(id, run);
+  return run;
+}
+
+// Status-gated entry point for one customer message (text, image, file).
+async function wkForward(cwConvId, message, ctx = {}) {
+  if (!wkConfigured()) {
+    console.warn('SKIP Wakeelk (not configured) — set WAKEELK_API_URL and WAKEELK_BRIDGE_KEY');
+    return;
+  }
+  const status = await getConvStatus(cwConvId);
+  if (botPausedFor(cwConvId, status)) {
+    const reason = status === 'open' ? 'status=open' : 'agent assigned';
+    console.log(`SKIP bot (${reason}) conv ${cwConvId}`);
+    return;
+  }
+  // Like Botpress replies (SSE listener), the turn runs off the request path: the widget's POST is
+  // acknowledged now and replies are pushed as they arrive. Never fails the customer's message.
+  wkSend(cwConvId, message, ctx).catch((e) =>
+    console.error(`wakeelk send failed (cw ${cwConvId}):`, e.problem?.code || e.message)
+  );
+}
+
+async function wkForwardMedia(cwConvId, media, ctx = {}) {
+  const url = media.url || '';
+  const title = safeFileName(media.name);
+  const caption = String(media.caption || '').trim();
+  let message;
+  if (!url) message = { type: 'text', text: caption ? `${caption}\n(أرسل العميل ملف: ${title})` : `(أرسل العميل ملف: ${title})` };
+  else if (media.kind === 'image') message = caption ? { type: 'image', url, caption: caption.slice(0, 8000) } : { type: 'image', url };
+  else message = { type: 'file', url, name: title };
+  await wkForward(cwConvId, message, ctx);
+  // a file message has no caption field — the caption follows as the customer's text
+  if (url && message.type === 'file' && caption) {
+    await wkForward(cwConvId, { type: 'text', text: caption }, { name: ctx.name, userData: ctx.userData });
+  }
+}
+
+// One turn: send, stream, deliver; release + resend once if Wakeelk still holds a handoff that
+// Chatwoot has already given back to the bot.
+async function wkSend(cwConvId, message, { name, userData, cwMessageId } = {}) {
+  const id = String(cwConvId);
+  const resetting = wkResetting.get(id);
+  if (resetting) await resetting.catch(() => {});
+  const st = await wkState(id);
+  st.lastActivity = Date.now();
+  wkCancelIdle(st);
+
+  const user = wakeelk.buildUser(name, userData);
+  st.contact = {
+    name: user.name,
+    email: pickText(userData?.email, userData?.userEmail),
+    phone: user.phone || '',
+  };
+
+  let outMessage = message;
+  if (message.type === 'text') {
+    // TODO(ADR-107): drop the text prefix once agents read user.attributes
+    // Hidden prefix on the first message of a Wakeelk conversation and whenever the context
+    // changes: the widget already greeted (welcome note) + `isEnrolled: …` and the trainee JSON.
+    const welcomeNote = welcomeNoteIfNeeded(st, id);
+    const ctxBlock = ctxBlockIfChanged(st, id, userData);
+    const prefix = [welcomeNote, ctxBlock].filter(Boolean).join('\n\n');
+    if (prefix) outMessage = { ...message, text: `${prefix}\n\n${message.text}`.slice(0, 16000) };
+    const persist = {};
+    if (welcomeNote) persist.wk_noted_gen = st.gen;
+    if (ctxBlock) persist.wk_ctx_sig = st.ctxSig;
+    if (Object.keys(persist).length && !st.transient) {
+      cwSetConversationAttrs(id, persist).catch((e) =>
+        console.warn(`wakeelk flags persist failed (cw ${id}):`, e.response?.status || e.message)
+      );
+    }
+  }
+
+  const ext = wakeelk.externalConversationId(id, st.gen);
+  const body = { userId: wakeelk.externalUserId(id), user, message: outMessage };
+  if (cwMessageId) body.externalMessageId = `cw-msg-${cwMessageId}`;
+  const idempotencyKey = cwMessageId ? `cw-${id}-m${cwMessageId}` : '';
+  const turn = { handoff: false, delivered: 0, firstReply: true };
+  const onEvent = (ev) => wkOnEvent(id, st, turn, ev);
+
+  // Keep this conversation's messages in order: the next send starts once this one is recorded.
+  const previous = st.sendGate;
+  let recorded;
+  st.sendGate = new Promise((resolve) => { recorded = resolve; });
+  st.inflight++;
+  try {
+    await previous;
+    const t0 = Date.now();
+    let result = await wkClient.sendMessage(ext, body, { idempotencyKey, afterSeq: st.lastSeq, onEvent, onResponse: recorded });
+    if (result.handedOff && !turn.handoff) {
+      const status = await getConvStatus(id);
+      if (!botPausedFor(id, status)) {
+        console.log(`WAKEELK ${ext} still handed off while Chatwoot is ${status} — release + resend`);
+        await wkClient.release(ext, 'Returned to Majed in Chatwoot');
+        result = await wkClient.sendMessage(ext, body, {
+          idempotencyKey: idempotencyKey ? `${idempotencyKey}-r1` : '',
+          afterSeq: st.lastSeq,
+          onEvent,
+        });
+      } else {
+        console.log(`WAKEELK ${ext} handed off and Chatwoot is ${status} — message stored, no reply`);
+      }
+    }
+    if (result.lastSeq > st.lastSeq) st.lastSeq = result.lastSeq;
+    if (result.timedOut) console.warn(`WAKEELK turn timed out after ${WK_SEND_TIMEOUT_MS / 1000}s (cw ${id})`);
+    console.log(`WAKEELK turn cw ${id} → ${ext}: ${result.status || (result.completed ? 'completed' : 'incomplete')}, ${turn.delivered} message(s), ${Date.now() - t0}ms`);
+  } finally {
+    recorded();
+    st.inflight--;
+    st.lastActivity = Date.now();
+  }
+  if (turn.delivered && !turn.handoff && st.inflight === 0 && !st.transient) wkArmIdle(id, st);
+}
+
+// One BridgeEvent of a turn. De-duplicated per conversation by event id and message id, so the
+// recovery poll and an idempotent replay never deliver a reply twice.
+async function wkOnEvent(cwConvId, st, turn, ev) {
+  if (typeof ev.seq === 'number' && ev.seq > st.lastSeq) st.lastSeq = ev.seq;
+  if (ev.id) {
+    if (st.seenEvents.has(ev.id)) return;
+    st.seenEvents.add(ev.id);
+  }
+  if (ev.type === 'message.created') {
+    const m = ev.data?.message || {};
+    if (m.direction && m.direction !== 'out') return;
+    if (m.id) {
+      if (st.seenMsgs.has(m.id)) return;
+      st.seenMsgs.add(m.id);
+    }
+    if (turn.firstReply) {
+      st.lastBotText = '';
+      turn.firstReply = false;
+    }
+    st.lastBotText = [st.lastBotText, wakeelk.messageText(m.payload)].filter(Boolean).join('\n');
+    const payload = wakeelk.toBotPayload(m.payload);
+    if (!payload) return;
+    console.log(`WAKEELK reply (cw ${cwConvId}): ${String(payload.text || payload.title || payload.type).slice(0, 60)}`);
+    await handleBotReply(cwConvId, payload, m.id || ev.id, { force: turn.handoff });
+    turn.delivered++;
+    return;
+  }
+  if (ev.type === 'handoff.requested') {
+    turn.handoff = true;
+    wkCancelIdle(st);
+    await wkHandoff(cwConvId, ev.data || {});
+    return;
+  }
+  if (ev.type === 'error') {
+    console.warn(`WAKEELK error (cw ${cwConvId}): ${ev.data?.code || ''} ${ev.data?.message || ''}`.trim());
+  }
+  // message.delta, typing (activity), turn.completed: nothing to show
+}
+
+// The agent's handoff tool reason is `شكوى: …` or `مبيعات: …`.
+async function wkHandoff(cwConvId, data) {
+  const reason = String(data.reason || '').trim();
+  const { category } = wakeelk.parseHandoffReason(reason);
+  const summary = pickText(data.summary, reason);
+  try {
+    await performHandoff(cwConvId, config.wakeelkHandoffTeamId, { summary, category });
+  } catch (e) {
+    console.error('handoff failed:', e.response?.data || e.message);
+  }
+}
+
+// Give the conversation back to the Wakeelk agent (auto-return, or an agent moved it off open).
+async function wkRelease(cwConvId, note) {
+  if (!useWakeelk() || !wkConfigured()) return false;
+  const id = String(cwConvId);
+  const st = await wkState(id);
+  const ext = wakeelk.externalConversationId(id, st.gen);
+  const ok = await wkClient.release(ext, note);
+  console.log(`WAKEELK release ${ext} (${note}): ${ok ? 'released' : 'not released'}`);
+  return ok;
+}
+
+function wkCancelIdle() {}
+function wkArmIdle() {}
+
 // Reap idle Botpress listeners.
 setInterval(() => {
   const now = Date.now();
@@ -1672,6 +1994,10 @@ setInterval(() => {
       console.log(`BOTPRESS listen idle-closed (cw ${cwConvId})`);
     }
   }
+  // Wakeelk state is re-read from Chatwoot when needed; drop long-idle entries.
+  for (const [cwConvId, st] of wkStates) {
+    if (!st.inflight && !st.idleTimer && now - st.lastActivity > 6 * 60 * 60 * 1000) wkStates.delete(cwConvId);
+  }
 }, 5 * 60 * 1000).unref();
 
 // Flip unanswered handoffs back to the bot once their window elapses.
@@ -1684,9 +2010,11 @@ setInterval(() => {
 app.get('/', (_req, res) => {
   res.json({
     status: 'running',
-    mode: 'chatwoot-botpress-chat-api',
+    mode: useWakeelk() ? 'chatwoot-wakeelk-bridge-api' : 'chatwoot-botpress-chat-api',
+    brain: config.brain,
     inboxId: resolvedInboxId || 'unresolved',
     botpress: bpConfigured() ? 'chat-api' : 'NOT CONFIGURED',
+    wakeelk: wkConfigured() ? 'bridge-api' : 'NOT CONFIGURED',
   });
 });
 
@@ -1704,6 +2032,17 @@ app.get('/debug/config', (_req, res) => {
       chatApiBase: config.botpressChatBase,
       chatWebhookId: bpConfigured(),
       activeMappings: bpMap.size,
+    },
+    brain: config.brain,
+    wakeelk: {
+      selected: useWakeelk(),
+      apiUrl: Boolean(config.wakeelkApiUrl),
+      bridgeKey: Boolean(config.wakeelkBridgeKey),
+      handoffTeamId: config.wakeelkHandoffTeamId,
+      idleMinutes: config.wakeelkIdleMs / 60000,
+      timeoutWebhook: Boolean(config.timeoutWebhookUrl),
+      complaintEmails: config.complaintNotifyEmails.length,
+      activeConversations: wkStates.size,
     },
     takeover: { enabled: config.assignPausesBot },
     notifications: {
@@ -1798,15 +2137,20 @@ app.post('/widget/session', async (req, res) => {
           try { await cwSetStatus(cvId, 'pending'); } catch (_) {}
           convStatus.set(cvId, 'pending');
         }
-        // Clear the Botpress mapping so the AI starts a fresh context while the
-        // Chatwoot thread continues (new bot conversation, same agent thread).
-        bpMap.delete(cvId);
-        const cleared = cwSetConversationAttrs(cvId, {
-          bp_user_id: '', bp_user_key: '', bp_conv_id: '', bp_ctx_sig: ''
-        }).catch(() => {});
-        // Pre-warm a FRESH Botpress context, but only after the stale mapping is cleared,
-        // so ensureBotpress doesn't recover the bp_* attributes we just wiped.
-        cleared.then(() => prewarmBotpress(cvId, 'pending', { name, userData }));
+        if (useWakeelk()) {
+          // Same idea for Wakeelk: bump the context generation (cw-<id>-g<gen+1>).
+          wkResetContext(cvId).catch((e) => console.warn('wakeelk context reset failed:', e.message));
+        } else {
+          // Clear the Botpress mapping so the AI starts a fresh context while the
+          // Chatwoot thread continues (new bot conversation, same agent thread).
+          bpMap.delete(cvId);
+          const cleared = cwSetConversationAttrs(cvId, {
+            bp_user_id: '', bp_user_key: '', bp_conv_id: '', bp_ctx_sig: ''
+          }).catch(() => {});
+          // Pre-warm a FRESH Botpress context, but only after the stale mapping is cleared,
+          // so ensureBotpress doesn't recover the bp_* attributes we just wiped.
+          cleared.then(() => prewarmBotpress(cvId, 'pending', { name, userData }));
+        }
         console.log(`Widget session reuse-by-email (${email}): conv ${cvId} — bot context reset`);
         return res.json({ conversationId: cvId, reused: true, status: 'pending', subscribe: widgetSubscribeConfig() });
       }
@@ -1974,7 +2318,7 @@ app.post('/widget/upload', uploadMw.single('file'), async (req, res) => {
 
     // b) Botpress gets the hosted URL as a real media payload (vision-ready for images).
     try {
-      await forwardMediaToBot(convId, { kind, url, name: filename, caption }, { name: userData.name, userData });
+      await forwardMediaToBot(convId, { kind, url, name: filename, caption }, { name: userData.name, userData, cwMessageId: created.id });
     } catch (e) {
       console.error('forwardMediaToBot failed:', e.response?.data || e.message);
     }
@@ -2078,7 +2422,7 @@ app.post('/widget/voice', uploadMw.single('file'), async (req, res) => {
 
     await reviveIfResolved(convId);
     try {
-      await forwardToBot(convId, text, { name: userData.name, userData });
+      await forwardToBot(convId, text, { name: userData.name, userData, cwMessageId: created?.id });
     } catch (e) {
       console.error('forwardToBot (voice) failed:', e.response?.data || e.message);
     }
@@ -2216,8 +2560,16 @@ app.post('/chatwoot/webhook', async (req, res) => {
       const convId = String(p.id || p.conversation?.id || '');
       const status = p.status || p.conversation?.status;
       if (convId && status) {
+        const previous = convStatus.get(convId);
         convStatus.set(convId, status);
         if (status === 'resolved') takeover.clear(convId);
+        // An agent gave the conversation back (open → pending/resolved): Wakeelk must stop holding
+        // its handoff too. After a restart the previous status is unknown; the recovered handoff
+        // watch tells us it was handed off.
+        const wasHandedOff = previous === 'open' || (previous === undefined && handoffWatch.has(convId));
+        if (useWakeelk() && (status === 'pending' || status === 'resolved') && wasHandedOff) {
+          wkRelease(convId, `chatwoot_${status}`).catch((e) => console.warn('wakeelk release failed:', e.message));
+        }
         console.log(`STATUS conv ${convId} → ${status}${status === 'open' ? ' (bot paused)' : status === 'pending' ? ' (bot resumed)' : ''}`);
       }
       return res.status(200).json({ status: 'ok' });
@@ -2290,6 +2642,7 @@ app.post('/chatwoot/webhook', async (req, res) => {
           await forwardToBot(convId, String(p.content), {
             name: p.sender?.name,
             userData: p.sender?.custom_attributes || {},
+            cwMessageId: p.id,
           });
         } catch (e) {
           console.error('external forward failed:', e.response?.data || e.message);
@@ -2317,13 +2670,18 @@ app.use((err, _req, res, _next) => {
 // ── Startup ────────────────────────────────────────────────────────
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, async () => {
-  console.log(`Majed bridge (Chat API mode) on port ${PORT}`);
+  console.log(`Majed bridge (${useWakeelk() ? 'Wakeelk Bridge API' : 'Chat API'} mode) on port ${PORT}`);
   const missing = [];
   if (!config.chatwootBaseUrl) missing.push('CHATWOOT_BASE_URL');
   if (!config.chatwootAccountId) missing.push('CHATWOOT_ACCOUNT_ID');
   if (!config.chatwootApiToken) missing.push('CHATWOOT_API_TOKEN');
   if (!config.inboxIdentifier && !config.inboxId) missing.push('CHATWOOT_INBOX_IDENTIFIER or CHATWOOT_INBOX_ID');
-  if (!config.botpressChatWebhookId) missing.push('BOTPRESS_CHAT_WEBHOOK_ID (Chat integration webhook id)');
+  if (useWakeelk()) {
+    if (!config.wakeelkApiUrl) missing.push('WAKEELK_API_URL (base URL including /v1/bridge)');
+    if (!config.wakeelkBridgeKey) missing.push('WAKEELK_BRIDGE_KEY');
+  } else if (!config.botpressChatWebhookId) {
+    missing.push('BOTPRESS_CHAT_WEBHOOK_ID (Chat integration webhook id)');
+  }
   if (missing.length) {
     console.warn('⚠ Missing config:', missing.join(', '));
   } else {
