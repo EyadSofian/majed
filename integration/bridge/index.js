@@ -1630,18 +1630,6 @@ function contextSummary(userData) {
 
 // Trainee-context block, returned once per conversation (again only if the data changed).
 function ctxBlockIfChanged(mapping, cwConvId, userData) {
-  if (mapping.brain === 'wakeelk') {
-    // TODO(ADR-107): drop the text prefix once agents read user.attributes
-    // Wakeelk v2 agents do not read user.attributes yet, so the same facts ride in the text,
-    // starting with `isEnrolled: true|false`. Guests get `isEnrolled: false` once. The caller
-    // persists the signature (wk_ctx_sig) together with the welcome flag in one Chatwoot write.
-    const block = wakeelk.contextBlock(userData);
-    const sig = crypto.createHash('md5').update(block).digest('hex').slice(0, 12);
-    if (mapping.ctxSig === sig) return '';
-    mapping.ctxSig = sig;
-    console.log(`CTX → wakeelk (cw ${cwConvId}): ${block.slice(0, 100).replace(/\n/g, ' ')}`);
-    return block;
-  }
   const ctx = contextSummary(userData);
   if (!ctx) {
     if (!mapping.ctxSig) console.log(`CTX empty (cw ${cwConvId}) — guest, or Odoo /ai_webhook/user_context returned no data`);
@@ -1772,13 +1760,10 @@ function wkConfigured() {
 }
 
 function wkNewState(gen, attrs = {}) {
-  const noted = attrs.wk_noted_gen;
   return {
-    brain: 'wakeelk',
     gen,
-    ctxSig: attrs.wk_ctx_sig || '',
-    // the welcome note goes once per Wakeelk conversation (generation)
-    welcomeNoted: noted !== undefined && noted !== null && noted !== '' && String(noted) === String(gen),
+    // the widget welcome was already shown in this Chatwoot thread (before a restart, too)
+    welcomeSent: String(attrs.majed_welcome_sent || '') === 'true',
     lastSeq: 0,
     seenEvents: lruSet(500),
     seenMsgs: lruSet(500),
@@ -1818,7 +1803,7 @@ async function wkState(cwConvId) {
   return load;
 }
 
-// New AI context on the same Chatwoot thread: wk_gen + 1, welcome note and context sent again.
+// New AI context on the same Chatwoot thread: wk_gen + 1 (the agent reads the context afresh).
 async function wkResetContext(cwConvId) {
   const id = String(cwConvId);
   const run = (async () => {
@@ -1826,8 +1811,9 @@ async function wkResetContext(cwConvId) {
     wkCancelIdle(st);
     const next = wkNewState(st.gen + 1);
     next.contact = st.contact;
+    next.welcomeSent = st.welcomeSent;
     wkStates.set(id, next);
-    await cwSetConversationAttrs(id, { wk_gen: next.gen, wk_ctx_sig: '', wk_noted_gen: '' }).catch((e) =>
+    await cwSetConversationAttrs(id, { wk_gen: next.gen }).catch((e) =>
       console.warn(`wakeelk gen persist failed (cw ${id}):`, e.response?.status || e.message)
     );
     console.log(`WAKEELK context reset cw ${id} → ${wakeelk.externalConversationId(id, next.gen)}`);
@@ -1888,27 +1874,10 @@ async function wkSend(cwConvId, message, { name, userData, cwMessageId } = {}) {
     phone: user.phone || '',
   };
 
-  let outMessage = message;
-  if (message.type === 'text') {
-    // TODO(ADR-107): drop the text prefix once agents read user.attributes
-    // Hidden prefix on the first message of a Wakeelk conversation and whenever the context
-    // changes: the widget already greeted (welcome note) + `isEnrolled: …` and the trainee JSON.
-    const welcomeNote = welcomeNoteIfNeeded(st, id);
-    const ctxBlock = ctxBlockIfChanged(st, id, userData);
-    const prefix = [welcomeNote, ctxBlock].filter(Boolean).join('\n\n');
-    if (prefix) outMessage = { ...message, text: `${prefix}\n\n${message.text}`.slice(0, 16000) };
-    const persist = {};
-    if (welcomeNote) persist.wk_noted_gen = st.gen;
-    if (ctxBlock) persist.wk_ctx_sig = st.ctxSig;
-    if (Object.keys(persist).length && !st.transient) {
-      cwSetConversationAttrs(id, persist).catch((e) =>
-        console.warn(`wakeelk flags persist failed (cw ${id}):`, e.response?.status || e.message)
-      );
-    }
-  }
-
+  // ADR-107: the agent reads user.attributes (trainee context) and this message's metadata as a
+  // <user_context> block, re-sent only when it changes — nothing is hidden in the message text.
   const ext = wakeelk.externalConversationId(id, st.gen);
-  const body = { userId: wakeelk.externalUserId(id), user, message: outMessage };
+  const body = { userId: wakeelk.externalUserId(id), user, message };
   if (cwMessageId) body.externalMessageId = `cw-msg-${cwMessageId}`;
   const idempotencyKey = cwMessageId ? `cw-${id}-m${cwMessageId}` : '';
   const turn = { handoff: false, delivered: 0, firstReply: true };

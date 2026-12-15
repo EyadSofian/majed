@@ -68,7 +68,7 @@ function ephemeral(turnId, type, data) {
   return { id: `evt_e${Date.now()}`, type, turnId, ephemeral: true, data, createdAt: new Date().toISOString() };
 }
 
-// What the fake agent does with the customer's text (the last block, after any hidden prefix).
+// What the fake agent does with the customer's text.
 function runTurn(ext, text) {
   const turnId = `turn_${crypto.randomBytes(6).toString('hex')}`;
   const out = [ephemeral(turnId, 'typing', { state: 'on', activity: 'thinking' })];
@@ -343,14 +343,13 @@ const customerText = (s) => String(s.body?.message?.text || '').split('\n\n').po
       attrs.isEnrolled === true && attrs.enrolledCourses === 2 && attrs.progressPercent === 64 &&
       attrs.courses?.[0]?.name === 'التصميم الداخلي' && attrs.courses[0].nextLesson === 'الإضاءة', JSON.stringify(attrs));
     const firstText = String(first.body?.message?.text || '');
-    check('first message carries welcome note + context block starting with isEnrolled: true',
-      firstText.includes('ملاحظة تنسيق داخلية') && /\nisEnrolled: true\n\{/.test(firstText) && firstText.endsWith('\n\nمرحبا'), firstText.slice(0, 200));
+    check('first message text is exactly the customer text (no hidden prefix)', firstText === 'مرحبا', firstText.slice(0, 200));
     check('message sent once despite the Chatwoot echo', st.wkSends.filter((x) => customerText(x) === 'مرحبا').length === 1);
     check('reply reached the widget', ws.events.some((e) => e.content === 'رد ماجد: مرحبا'));
     check('reply written to Chatwoot as outgoing with bp_id',
       st.cwMessages.some((m) => m.body.message_type === 'outgoing' && m.body.content === 'رد ماجد: مرحبا' && m.body.content_attributes?.bp_id));
     check('context never written to Chatwoot', !st.cwMessages.some((m) => String(m.body.content || '').includes('isEnrolled')));
-    check('wk_noted_gen + wk_ctx_sig persisted', String(st.cwAttrs.wk_noted_gen) === '0' && !!st.cwAttrs.wk_ctx_sig, JSON.stringify(st.cwAttrs));
+    check('no prefix flags persisted', !('wk_noted_gen' in st.cwAttrs) && !('wk_ctx_sig' in st.cwAttrs), JSON.stringify(st.cwAttrs));
 
     await send('سؤال تاني', token);
     await sleep(600);
@@ -493,13 +492,13 @@ const customerText = (s) => String(s.body?.message?.text || '').split('\n\n').po
     check('reuse-by-email returns the thread + its token (migration)', s4.conversationId === '9001' && s4.reused === true && s4.token === token);
     await sleep(300);
     st = await snap();
-    check('wk_gen bumped to 1, flags cleared', Number(st.cwAttrs.wk_gen) === 1 && st.cwAttrs.wk_noted_gen === '' && st.cwAttrs.wk_ctx_sig === '', JSON.stringify(st.cwAttrs));
+    check('wk_gen bumped to 1', Number(st.cwAttrs.wk_gen) === 1, JSON.stringify(st.cwAttrs));
     await send('بداية جديدة', token);
     await sleep(700);
     st = await snap();
     const fresh = st.wkSends.find((x) => customerText(x) === 'بداية جديدة');
-    check('next message goes to cw-9001-g1 with welcome note + context again',
-      fresh && fresh.ext === 'cw-9001-g1' && fresh.body.message.text.includes('ملاحظة تنسيق داخلية') && fresh.body.message.text.includes('isEnrolled: true'));
+    check('next message goes to cw-9001-g1 with no prefix, attributes still sent',
+      fresh && fresh.ext === 'cw-9001-g1' && fresh.body.message.text === 'بداية جديدة' && fresh.body.user.attributes.isEnrolled === true);
 
     console.log('W14 — a status event that does not leave open does not release');
     const rel = st.wkReleases.length;
@@ -516,8 +515,9 @@ const customerText = (s) => String(s.body?.message?.text || '').split('\n\n').po
     st = await snap();
     const g1 = st.wkSends.find((x) => customerText(x) === 'زائر أول');
     const g2 = st.wkSends.find((x) => customerText(x) === 'زائر ثاني');
-    check('guest first message: isEnrolled: false line, no JSON', g1 && /(^|\n\n)معلومات المتدرب[^\n]*\nisEnrolled: false\n\nزائر أول$/.test(g1.body.message.text) && g1.body.user.attributes.isEnrolled === false, g1 && g1.body.message.text);
-    check('guest second message: no prefix', g2 && g2.body.message.text === 'زائر ثاني');
+    check('guest: attributes { isEnrolled: false } only, no prefix',
+      g1 && g1.body.message.text === 'زائر أول' && JSON.stringify(g1.body.user.attributes) === '{"isEnrolled":false}', g1 && JSON.stringify(g1.body));
+    check('guest second message: same attributes, no prefix', g2 && g2.body.message.text === 'زائر ثاني' && g2.body.user.attributes.isEnrolled === false);
   } catch (e) {
     fail++;
     console.error('FATAL test error:', e.response ? `${e.response.status} ${JSON.stringify(e.response.data)}` : e.stack || e.message);

@@ -9,7 +9,7 @@
  *   - the HTTP client (send + one recovery phase through `GET /events?after=` + handoff release)
  *   - mapping Wakeelk bot messages into the Botpress-like payloads that index.js already renders
  *   - the `[[buttons: A | B]]` convention, handoff reason parsing, idle follow-up selection
- *   - the Odoo trainee context as `user.attributes` (+ the hidden text block, see ADR-107 TODO)
+ *   - the Odoo trainee context as `user.attributes` (agents read it as context, ADR-107)
  *
  * Contract: docs/04-contracts/bridge-api.openapi.yaml (Wakeelk repo), api version 2026-11-01.
  * The bridge key is only ever placed in the Authorization header; it is never logged.
@@ -314,22 +314,6 @@ function buildAttributes(userData) {
   return attrs;
 }
 
-// The same header line the Botpress path uses, so Majed's instructions name one block for both.
-const CONTEXT_HEADER =
-  'معلومات المتدرب (سياق داخلي من نظام Engosoft — استخدمه للترحيب بالاسم ومتابعة الكورسات، ولا تعرضه كنص خام):';
-
-/**
- * Hidden text block prepended to the customer's message: the header line, then
- * `isEnrolled: true|false`, then the attributes JSON (omitted for guests, who only have isEnrolled).
- */
-// TODO(ADR-107): drop the text prefix once agents read user.attributes
-function contextBlock(userData) {
-  const attrs = buildAttributes(userData);
-  const head = `${CONTEXT_HEADER}\nisEnrolled: ${attrs.isEnrolled ? 'true' : 'false'}`;
-  if (Object.keys(attrs).length <= 1) return head;
-  return `${head}\n${JSON.stringify(attrs).slice(0, 1500)}`;
-}
-
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 /** UserData for SendMessageRequest.user (invalid email/phone are left out, never sent malformed). */
@@ -584,7 +568,6 @@ module.exports = {
   IDLE_MESSAGES,
   transcriptLines,
   buildAttributes,
-  contextBlock,
   buildUser,
   externalConversationId,
   externalUserId,
