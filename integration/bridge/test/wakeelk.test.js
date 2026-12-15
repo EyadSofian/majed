@@ -114,6 +114,17 @@ function json(status, body) {
   assert.deepStrictEqual(wk.parseHandoffReason(undefined), { category: '', summary: '' });
 }
 
+// ── handoff summary: model-written summary first, else the reason without its prefix ──
+{
+  assert.deepStrictEqual(wk.handoffDetails({ reason: 'شكوى: الشهادة لم تصل', summary: 'أنهى العميل الدورة منذ أسبوع ولم تصله الشهادة.' }),
+    { category: 'complaint', summary: 'أنهى العميل الدورة منذ أسبوع ولم تصله الشهادة.' });
+  assert.deepStrictEqual(wk.handoffDetails({ reason: 'مبيعات: عرض شركات لـ 20 موظف', summary: '' }),
+    { category: 'sales', summary: 'عرض شركات لـ 20 موظف' });
+  assert.deepStrictEqual(wk.handoffDetails({ reason: 'شكوى: x', summary: '   ' }), { category: 'complaint', summary: 'x' });
+  assert.deepStrictEqual(wk.handoffDetails({ reason: 'طلب موظف' }), { category: '', summary: 'طلب موظف' });
+  assert.deepStrictEqual(wk.handoffDetails(undefined), { category: '', summary: '' });
+}
+
 // ── idle message selection ──
 {
   assert.deepStrictEqual(wk.idleFollowUp('تفاصيل الدورة هنا https://engosoft.com/shop/design-101'),

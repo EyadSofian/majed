@@ -1961,11 +1961,10 @@ async function wkOnEvent(cwConvId, st, turn, ev) {
   // message.delta, typing (activity), turn.completed: nothing to show
 }
 
-// The agent's handoff tool reason is `شكوى: …` or `مبيعات: …`.
+// The agent's handoff tool reason is `شكوى: …` or `مبيعات: …`; its summary (ADR-107 §3) goes to
+// the private note and the n8n alert.
 async function wkHandoff(cwConvId, data) {
-  const reason = String(data.reason || '').trim();
-  const { category } = wakeelk.parseHandoffReason(reason);
-  const summary = pickText(data.summary, reason);
+  const { category, summary } = wakeelk.handoffDetails(data);
   try {
     await performHandoff(cwConvId, config.wakeelkHandoffTeamId, { summary, category });
   } catch (e) {

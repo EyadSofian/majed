@@ -88,8 +88,19 @@ function runTurn(ext, text) {
     out.push(botMessage(ext, turnId, { type: 'text', text: 'الجزء الأول' }));
     out.push(botMessage(ext, turnId, { type: 'text', text: 'الجزء الثاني' }));
     breakAfter = 2; // typing + first message, then the socket drops
+  } else if (text.includes('مبيعات')) {
+    // no model-written summary: the bridge falls back to the reason without its prefix
+    out.push(bridgeEvent(ext, turnId, 'handoff.requested', { reason: 'مبيعات: يريد عرض شركات لـ 20 موظف', summary: '', variables: {} }));
+    out.push(botMessage(ext, turnId, { type: 'text', text: 'سيتم تحويلك الآن لفريق المبيعات 🙏' }));
+    state.wkHandedOff[ext] = true;
+    status = 'handed_off';
   } else if (text.includes('شكوى')) {
-    out.push(bridgeEvent(ext, turnId, 'handoff.requested', { reason: 'شكوى: الشهادة لم تصل بعد إتمام الدورة', summary: '', variables: {} }));
+    // ADR-107 §3: the handoff tool carries a model-written summary
+    out.push(bridgeEvent(ext, turnId, 'handoff.requested', {
+      reason: 'شكوى: الشهادة لم تصل بعد إتمام الدورة',
+      summary: 'أنهى العميل دورة التصميم الداخلي منذ أسبوع ولم تصله الشهادة على بريده.',
+      variables: {},
+    }));
     out.push(botMessage(ext, turnId, { type: 'text', text: 'سيتم تحويلك الآن لفريق خدمة العملاء 🙏' }));
     state.wkHandedOff[ext] = true;
     status = 'handed_off';
@@ -409,10 +420,12 @@ const customerText = (s) => String(s.body?.message?.text || '').split('\n\n').po
     await sleep(900);
     st = await snap();
     check('status open + team 2', st.cwStatus === 'open' && st.assignments.some((a) => a.team_id === 2), JSON.stringify(st.assignments));
-    check('private summary note', st.cwMessages.some((m) => m.body.private && String(m.body.content).includes('شكوى: الشهادة لم تصل بعد إتمام الدورة')));
+    const modelSummary = 'أنهى العميل دورة التصميم الداخلي منذ أسبوع ولم تصله الشهادة على بريده.';
+    check('private note carries the model-written summary',
+      st.cwMessages.some((m) => m.body.private && String(m.body.content).includes(modelSummary)));
     const n = st.notifications.find((x) => x.kind === 'handoff');
-    check('notify: category complaint + to list', n && n.category === 'complaint' &&
-      JSON.stringify(n.to) === JSON.stringify(['complaints@example.com', 'quality@example.com']) && n.summary.includes('الشهادة'), JSON.stringify(n));
+    check('notify: category complaint + to list + model summary', n && n.category === 'complaint' &&
+      JSON.stringify(n.to) === JSON.stringify(['complaints@example.com', 'quality@example.com']) && n.summary === modelSummary, JSON.stringify(n));
     check('handoff turn message delivered to widget although Chatwoot is open',
       ws.events.some((e) => e.content === 'سيتم تحويلك الآن لفريق خدمة العملاء 🙏'));
     check('…and written to Chatwoot', st.cwMessages.some((m) => !m.body.private && m.body.content === 'سيتم تحويلك الآن لفريق خدمة العملاء 🙏'));
@@ -432,6 +445,20 @@ const customerText = (s) => String(s.body?.message?.text || '').split('\n\n').po
     await send('رجعت للبوت', token);
     await sleep(700);
     check('bot answers after release', ws.events.some((e) => e.content === 'رد ماجد: رجعت للبوت'));
+
+    console.log('W9b — sales handoff without a model summary → reason without its prefix');
+    await send('عايز عرض مبيعات للشركة', token);
+    await sleep(900);
+    st = await snap();
+    const salesNote = st.cwMessages.filter((m) => m.body.private).pop();
+    check('private note = reason without «مبيعات:»',
+      salesNote && String(salesNote.body.content).endsWith('\nيريد عرض شركات لـ 20 موظف'), salesNote && salesNote.body.content);
+    const ns = st.notifications.filter((x) => x.kind === 'handoff').pop();
+    check('notify: category sales, summary without prefix, no complaint mailboxes',
+      ns && ns.category === 'sales' && ns.summary === 'يريد عرض شركات لـ 20 موظف' && !('to' in ns), JSON.stringify(ns));
+    await axios.post(`${BRIDGE}/chatwoot/webhook`, { event: 'conversation_status_changed', id: 9001, status: 'pending' });
+    state.cwStatus = 'pending';
+    await sleep(300);
 
     console.log('W10 — Wakeelk still handed off while Chatwoot is pending → release + resend once');
     state.wkHandedOff['cw-9001-g0'] = true;

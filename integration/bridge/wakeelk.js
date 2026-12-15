@@ -226,6 +226,18 @@ function parseHandoffReason(reason) {
   return { category, summary: m[2].trim() };
 }
 
+/**
+ * What performHandoff gets from `handoff.requested.data`: the model-written `summary` when present
+ * (ADR-107 §3), else the reason without its `شكوى:` / `مبيعات:` prefix. The category always comes
+ * from the reason prefix.
+ */
+function handoffDetails(data) {
+  const d = data || {};
+  const { category, summary: fromReason } = parseHandoffReason(d.reason);
+  const written = typeof d.summary === 'string' ? d.summary.trim() : '';
+  return { category, summary: written || fromReason };
+}
+
 // ── Idle follow-up (mirrors the live Botpress Timeout flow) ─────────
 
 const IDLE_MESSAGES = {
@@ -611,6 +623,7 @@ module.exports = {
   toBotPayload,
   messageText,
   parseHandoffReason,
+  handoffDetails,
   idleFollowUp,
   IDLE_MESSAGES,
   transcriptLines,
