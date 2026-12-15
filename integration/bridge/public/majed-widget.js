@@ -57,7 +57,7 @@
   window.__majedWidgetLoaded = true;
 
   // bump on every release; AVATAR_VERSION = sha256[0:16] of public/majed-avatar.png
-  var WIDGET_VERSION = '4.15.0';
+  var WIDGET_VERSION = '4.16.0';
   var AVATAR_VERSION = 'a73382e0227f2703';
   var ODOO_AVATAR_PATH = '/ai_user_context_webhook/static/src/img/majed-avatar.png';
 
@@ -1305,6 +1305,21 @@
     } catch (e) {}
     return '';
   }
+  // The page the customer is on, sent with each message so the bot knows where they are.
+  // Stable for the same page (no time, no ids); pathname only, never the query string.
+  // course: only on a single course/product page (the same check and name the course teaser uses).
+  function pageInfo() {
+    var p = {};
+    try {
+      var path = String(location.pathname || '').slice(0, 300);
+      if (path) p.path = path;
+      var title = String(document.title || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      if (title) p.title = title;
+      var course = tzMatchesPage(COURSE_TEASER) ? pageCourseName() : '';
+      if (course) p.course = course;
+    } catch (e) {}
+    return p;
+  }
   function authHeaders(id, headers) {
     headers = headers || {};
     var t = tokenFor(id);
@@ -1450,7 +1465,7 @@
   }
   function postMsg(text, rep) {
     showTyping();
-    var body = { conversationId: convId, text: text, userData: userData };
+    var body = { conversationId: convId, text: text, userData: userData, page: pageInfo() };
     if (rep && rep.text) body.replyTo = { text: rep.text, role: rep.role };
     fetch(BRIDGE + '/widget/message', {
       method: 'POST', headers: authHeaders(convId, { 'Content-Type': 'application/json' }),
@@ -1509,6 +1524,7 @@
       fd.append('conversationId', convId);
       if (caption) fd.append('caption', caption);
       try { fd.append('userData', JSON.stringify(userData)); } catch (e) {}
+      try { fd.append('page', JSON.stringify(pageInfo())); } catch (e) {}
       fetch(BRIDGE + '/widget/upload', { method: 'POST', headers: authHeaders(convId), body: fd })
         .then(function (r) {
           if (r.ok) return r.json();
@@ -1595,6 +1611,7 @@
       fd.append('file', blob, 'voice.' + ext);
       fd.append('conversationId', convId);
       fd.append('userData', JSON.stringify(userData));
+      try { fd.append('page', JSON.stringify(pageInfo())); } catch (e) {}
       // Show the customer's recording (audio player), NOT the transcript — the spoken text
       // stays private and only reaches the bot server-side. Then «ماجد يفكّر…» → رد ماجد.
       addVoiceNote(blob);
