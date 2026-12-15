@@ -2819,6 +2819,9 @@ app.listen(PORT, async () => {
   } else if (!config.botpressChatWebhookId) {
     missing.push('BOTPRESS_CHAT_WEBHOOK_ID (Chat integration webhook id)');
   }
+  if (useWakeelk() && config.wakeelkIdleMs && !config.timeoutWebhookUrl) {
+    console.warn('⚠ MAJED_TIMEOUT_WEBHOOK_URL is not set — idle follow-ups are sent to customers, but no lead is posted.');
+  }
   if (missing.length) {
     console.warn('⚠ Missing config:', missing.join(', '));
   } else {
