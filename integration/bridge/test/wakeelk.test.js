@@ -172,6 +172,27 @@ function json(status, body) {
   assert.strictEqual(wk.externalUserId('9001'), 'cw-conv-9001');
 }
 
+// ── metadata: welcomeShown + page ──
+{
+  assert.deepStrictEqual(wk.buildMetadata({}), {});
+  assert.deepStrictEqual(wk.buildMetadata({ welcomeShown: false, page: {} }), {});
+  assert.deepStrictEqual(wk.buildMetadata({ welcomeShown: true }), { welcomeShown: true });
+  const page = { path: '/shop/interior-design-101', title: 'التصميم الداخلي | Engosoft', course: 'التصميم الداخلي' };
+  assert.deepStrictEqual(wk.buildMetadata({ welcomeShown: true, page }), { welcomeShown: true, page });
+  // the same page gives the same object (no time, no ids) — the agent re-reads context only on change
+  assert.deepStrictEqual(wk.buildMetadata({ page }), wk.buildMetadata({ page: JSON.stringify(page) }));
+  // query strings and fragments never reach the model; unknown keys and non-strings are dropped
+  assert.deepStrictEqual(wk.sanitizePage({ path: '/shop/x?access_token=secret#y', title: 7, course: ['a'], token: 'abc' }), { path: '/shop/x' });
+  assert.deepStrictEqual(wk.sanitizePage({ path: 'https://evil.example/x', title: ' a\n\tb ' }), { title: 'a b' });
+  assert.strictEqual(wk.sanitizePage({ title: 'ع'.repeat(500) }).title.length, 200);
+  assert.strictEqual(wk.sanitizePage({ path: '/' + 'p'.repeat(500) }).path.length, 300);
+  assert.strictEqual(wk.sanitizePage({ course: 'c'.repeat(500) }).course.length, 200);
+  assert.deepStrictEqual(wk.sanitizePage('not json'), {});
+  assert.deepStrictEqual(wk.sanitizePage('x'.repeat(5000)), {});
+  assert.deepStrictEqual(wk.sanitizePage(null), {});
+  assert.deepStrictEqual(wk.sanitizePage([1]), {});
+}
+
 // ── client: stream, recovery, handed-off detection, release ──
 (async () => {
   const calls = [];

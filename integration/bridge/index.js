@@ -1663,7 +1663,8 @@ function welcomeNoteIfNeeded(mapping, cwConvId) {
 }
 
 // Forward one customer message to Botpress (status-gated).
-async function forwardToBot(cwConvId, text, { name, userData, cwMessageId }) {
+// `page` (from the widget) is only read by the Wakeelk path; Botpress ignores it.
+async function forwardToBot(cwConvId, text, { name, userData, cwMessageId, page }) {
   const id = String(cwConvId);
   if (config.notifyOnLiveChat && !notifiedLive.has(id)) {
     notifiedLive.add(id);
@@ -1676,7 +1677,7 @@ async function forwardToBot(cwConvId, text, { name, userData, cwMessageId }) {
       convUrl: convUrl(cwConvId),
     }).catch((error) => console.warn('live chat notify failed:', error.message));
   }
-  if (useWakeelk()) return wkForward(cwConvId, { type: 'text', text }, { name, userData, cwMessageId });
+  if (useWakeelk()) return wkForward(cwConvId, { type: 'text', text }, { name, userData, cwMessageId, page });
   if (!bpConfigured()) {
     console.warn('SKIP Botpress (not configured) — set BOTPRESS_CHAT_WEBHOOK_ID');
     return;
@@ -1702,8 +1703,8 @@ async function forwardToBot(cwConvId, text, { name, userData, cwMessageId }) {
 }
 
 // Forward a customer attachment to Botpress as a real media payload (status-gated).
-async function forwardMediaToBot(cwConvId, media, { name, userData, cwMessageId }) {
-  if (useWakeelk()) return wkForwardMedia(cwConvId, media, { name, userData, cwMessageId });
+async function forwardMediaToBot(cwConvId, media, { name, userData, cwMessageId, page }) {
+  if (useWakeelk()) return wkForwardMedia(cwConvId, media, { name, userData, cwMessageId, page });
   if (!bpConfigured()) {
     console.warn('SKIP Botpress (not configured) — set BOTPRESS_CHAT_WEBHOOK_ID');
     return;
@@ -1853,13 +1854,13 @@ async function wkForwardMedia(cwConvId, media, ctx = {}) {
   await wkForward(cwConvId, message, ctx);
   // a file message has no caption field — the caption follows as the customer's text
   if (url && message.type === 'file' && caption) {
-    await wkForward(cwConvId, { type: 'text', text: caption }, { name: ctx.name, userData: ctx.userData });
+    await wkForward(cwConvId, { type: 'text', text: caption }, { name: ctx.name, userData: ctx.userData, page: ctx.page });
   }
 }
 
 // One turn: send, stream, deliver; release + resend once if Wakeelk still holds a handoff that
 // Chatwoot has already given back to the bot.
-async function wkSend(cwConvId, message, { name, userData, cwMessageId } = {}) {
+async function wkSend(cwConvId, message, { name, userData, cwMessageId, page } = {}) {
   const id = String(cwConvId);
   const resetting = wkResetting.get(id);
   if (resetting) await resetting.catch(() => {});
@@ -1878,6 +1879,10 @@ async function wkSend(cwConvId, message, { name, userData, cwMessageId } = {}) {
   // <user_context> block, re-sent only when it changes — nothing is hidden in the message text.
   const ext = wakeelk.externalConversationId(id, st.gen);
   const body = { userId: wakeelk.externalUserId(id), user, message };
+  // welcomeShown: the widget already greeted and showed its quick choices in this thread, so the
+  // agent should answer the customer's choice instead of greeting again.
+  const metadata = wakeelk.buildMetadata({ welcomeShown: welcomedConvs.has(id) || st.welcomeSent, page });
+  if (Object.keys(metadata).length) body.metadata = metadata;
   if (cwMessageId) body.externalMessageId = `cw-msg-${cwMessageId}`;
   const idempotencyKey = cwMessageId ? `cw-${id}-m${cwMessageId}` : '';
   const turn = { handoff: false, delivered: 0, firstReply: true };
@@ -2355,7 +2360,7 @@ app.post('/widget/message', async (req, res) => {
 
     // b) Botpress Chat API (status-gated). Bot replies return via SSE listener.
     try {
-      await forwardToBot(convId, text, { name: userData.name, userData });
+      await forwardToBot(convId, text, { name: userData.name, userData, page: req.body?.page });
     } catch (e) {
       // Never fail the customer's message because the bot is down.
       console.error('forwardToBot failed:', e.response?.data || e.message);
@@ -2403,7 +2408,7 @@ app.post('/widget/upload', uploadMw.single('file'), async (req, res) => {
 
     // b) Botpress gets the hosted URL as a real media payload (vision-ready for images).
     try {
-      await forwardMediaToBot(convId, { kind, url, name: filename, caption }, { name: userData.name, userData, cwMessageId: created.id });
+      await forwardMediaToBot(convId, { kind, url, name: filename, caption }, { name: userData.name, userData, cwMessageId: created.id, page: req.body?.page });
     } catch (e) {
       console.error('forwardMediaToBot failed:', e.response?.data || e.message);
     }
@@ -2508,7 +2513,7 @@ app.post('/widget/voice', uploadMw.single('file'), async (req, res) => {
 
     await reviveIfResolved(convId);
     try {
-      await forwardToBot(convId, text, { name: userData.name, userData, cwMessageId: created?.id });
+      await forwardToBot(convId, text, { name: userData.name, userData, cwMessageId: created?.id, page: req.body?.page });
     } catch (e) {
       console.error('forwardToBot (voice) failed:', e.response?.data || e.message);
     }

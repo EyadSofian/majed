@@ -314,6 +314,53 @@ function buildAttributes(userData) {
   return attrs;
 }
 
+// ── Message metadata (ADR-107) ──────────────────────────────────────
+
+const PAGE_LIMITS = { path: 300, title: 200, course: 200 };
+
+function cleanString(value, max) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+/**
+ * The page the customer is on, as sent by the widget: { path, title, course }, strings only,
+ * length-capped, empty keys left out. `path` keeps the pathname only (anything after ? or # is
+ * dropped), so no query-string token can reach the model. Accepts an object or its JSON (multipart).
+ */
+function sanitizePage(raw) {
+  let page = raw;
+  if (typeof page === 'string') {
+    if (page.length > 4096) return {};
+    try { page = JSON.parse(page); } catch (_) { return {}; }
+  }
+  if (!page || typeof page !== 'object' || Array.isArray(page)) return {};
+  const out = {};
+  let path = cleanString(page.path, 2048).split(/[?#]/)[0];
+  if (path && !path.startsWith('/')) path = '';
+  path = path.slice(0, PAGE_LIMITS.path);
+  if (path) out.path = path;
+  const title = cleanString(page.title, PAGE_LIMITS.title);
+  if (title) out.title = title;
+  const course = cleanString(page.course, PAGE_LIMITS.course);
+  if (course) out.course = course;
+  return out;
+}
+
+/**
+ * sendMessage `metadata`: { welcomeShown: true } when the widget already greeted the customer
+ * (key left out otherwise) and the current `page`. The agent reads it as context and re-reads it
+ * only when it changes, so it holds no timestamps or ids — the same page gives the same object.
+ * Never put a token here: the model reads everything in metadata.
+ */
+function buildMetadata({ welcomeShown, page } = {}) {
+  const meta = {};
+  if (welcomeShown) meta.welcomeShown = true;
+  const p = sanitizePage(page);
+  if (Object.keys(p).length) meta.page = p;
+  return meta;
+}
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 /** UserData for SendMessageRequest.user (invalid email/phone are left out, never sent malformed). */
@@ -569,6 +616,8 @@ module.exports = {
   transcriptLines,
   buildAttributes,
   buildUser,
+  sanitizePage,
+  buildMetadata,
   externalConversationId,
   externalUserId,
   createClient,
