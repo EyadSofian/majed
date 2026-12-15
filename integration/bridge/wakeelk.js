@@ -314,14 +314,18 @@ function buildAttributes(userData) {
   return attrs;
 }
 
+// The same header line the Botpress path uses, so Majed's instructions name one block for both.
+const CONTEXT_HEADER =
+  'معلومات المتدرب (سياق داخلي من نظام Engosoft — استخدمه للترحيب بالاسم ومتابعة الكورسات، ولا تعرضه كنص خام):';
+
 /**
- * Hidden text block prepended to the customer's message: first line `isEnrolled: true|false`,
- * then the attributes JSON (omitted for guests, who only have isEnrolled).
+ * Hidden text block prepended to the customer's message: the header line, then
+ * `isEnrolled: true|false`, then the attributes JSON (omitted for guests, who only have isEnrolled).
  */
 // TODO(ADR-107): drop the text prefix once agents read user.attributes
 function contextBlock(userData) {
   const attrs = buildAttributes(userData);
-  const head = `isEnrolled: ${attrs.isEnrolled ? 'true' : 'false'}`;
+  const head = `${CONTEXT_HEADER}\nisEnrolled: ${attrs.isEnrolled ? 'true' : 'false'}`;
   if (Object.keys(attrs).length <= 1) return head;
   return `${head}\n${JSON.stringify(attrs).slice(0, 1500)}`;
 }

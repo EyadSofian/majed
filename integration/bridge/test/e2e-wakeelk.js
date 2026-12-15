@@ -516,7 +516,7 @@ const customerText = (s) => String(s.body?.message?.text || '').split('\n\n').po
     st = await snap();
     const g1 = st.wkSends.find((x) => customerText(x) === 'زائر أول');
     const g2 = st.wkSends.find((x) => customerText(x) === 'زائر ثاني');
-    check('guest first message: isEnrolled: false line, no JSON', g1 && /(^|\n\n)isEnrolled: false\n\nزائر أول$/.test(g1.body.message.text) && g1.body.user.attributes.isEnrolled === false, g1 && g1.body.message.text);
+    check('guest first message: isEnrolled: false line, no JSON', g1 && /(^|\n\n)معلومات المتدرب[^\n]*\nisEnrolled: false\n\nزائر أول$/.test(g1.body.message.text) && g1.body.user.attributes.isEnrolled === false, g1 && g1.body.message.text);
     check('guest second message: no prefix', g2 && g2.body.message.text === 'زائر ثاني');
   } catch (e) {
     fail++;

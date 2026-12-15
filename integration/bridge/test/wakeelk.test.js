@@ -160,10 +160,14 @@ function json(status, body) {
   assert.deepStrictEqual(notEnrolled, { isEnrolled: false, name: 'سارة' });
   assert.deepStrictEqual(wk.buildAttributes({}), { isEnrolled: false });
   assert.deepStrictEqual(wk.buildAttributes({ courses_json: 'not json' }), { isEnrolled: false });
-  assert.strictEqual(wk.contextBlock({}), 'isEnrolled: false');
+  const guest = wk.contextBlock({}).split('\n');
+  assert.ok(guest[0].startsWith('معلومات المتدرب'));
+  assert.strictEqual(guest[1], 'isEnrolled: false');
+  assert.strictEqual(guest.length, 2);
   const block = wk.contextBlock({ name: 'إياد', enrolled_courses: '1' }).split('\n');
-  assert.strictEqual(block[0], 'isEnrolled: true');
-  assert.deepStrictEqual(JSON.parse(block[1]), { isEnrolled: true, name: 'إياد', enrolledCourses: 1 });
+  assert.ok(block[0].startsWith('معلومات المتدرب'));
+  assert.strictEqual(block[1], 'isEnrolled: true');
+  assert.deepStrictEqual(JSON.parse(block[2]), { isEnrolled: true, name: 'إياد', enrolledCourses: 1 });
   const user = wk.buildUser('', { name: 'إياد', email: 'bad-email', phone: '+966500000000' });
   assert.strictEqual(user.name, 'إياد');
   assert.strictEqual(user.email, undefined);
