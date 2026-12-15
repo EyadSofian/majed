@@ -1975,8 +1975,70 @@ async function wkRelease(cwConvId, note) {
   return ok;
 }
 
-function wkCancelIdle() {}
-function wkArmIdle() {}
+// ── Idle follow-up (Wakeelk only; Botpress runs its own Timeout flow) ─
+// After the bot's last reply of a turn, wait WAKEELK_TIMEOUT_MINUTES. A customer message cancels
+// the wait (it is armed again after the next reply), so it fires at most once per idle period.
+// Timers live in memory: a bridge restart drops the pending ones.
+function wkCancelIdle(st) {
+  if (st && st.idleTimer) {
+    clearTimeout(st.idleTimer);
+    st.idleTimer = null;
+  }
+}
+
+function wkArmIdle(cwConvId, st) {
+  wkCancelIdle(st);
+  if (!config.wakeelkIdleMs) return;
+  st.idleTimer = setTimeout(() => {
+    st.idleTimer = null;
+    wkFireIdle(cwConvId, st).catch((e) => console.warn(`idle follow-up failed (cw ${cwConvId}):`, e.message));
+  }, config.wakeelkIdleMs);
+  if (st.idleTimer.unref) st.idleTimer.unref();
+}
+
+async function wkFireIdle(cwConvId, st) {
+  const id = String(cwConvId);
+  if (wkStates.get(id) !== st || st.inflight) return; // context reset, or a new turn is running
+  const status = await getConvStatus(id);
+  if (botPausedFor(id, status) || status === 'resolved') {
+    console.log(`IDLE skip conv ${id} (status=${status}${takeover.isAssigned(id) ? ', agent assigned' : ''})`);
+    return;
+  }
+  const { text, lastAction } = wakeelk.idleFollowUp(st.lastBotText);
+
+  // Transcript before the nudge is written: what the customer actually saw.
+  let transcript = '';
+  try {
+    transcript = wakeelk.transcriptLines(await cwListMessages(id));
+  } catch (e) {
+    console.warn(`idle transcript read failed (cw ${id}):`, e.response?.status || e.message);
+  }
+
+  const wid = `mjd-timeout-${id}-${Date.now()}`;
+  const attrs = { mjd_src: 'timeout', bp_id: wid };
+  markBridgeOutgoing(id, text, attrs);
+  pushToWidget(id, { id: wid, content: text, content_type: 'text', content_attributes: attrs });
+  cwSendMessage(id, { content: text, messageType: 'outgoing', contentAttributes: attrs }).catch((e) =>
+    console.warn(`idle message write failed (cw ${id}):`, e.response?.status || e.message)
+  );
+  console.log(`IDLE follow-up conv ${id} (${lastAction}): ${text}`);
+
+  if (!config.timeoutWebhookUrl) return;
+  axios
+    .post(
+      config.timeoutWebhookUrl,
+      {
+        name: st.contact.name || '',
+        email: st.contact.email || '',
+        phone: st.contact.phone || '',
+        transcript,
+        lastAction,
+        source: 'Majed Timeout',
+      },
+      { timeout: 10000 }
+    )
+    .catch((e) => console.warn(`timeout webhook failed (cw ${id}):`, e.response?.status || e.message));
+}
 
 // Reap idle Botpress listeners.
 setInterval(() => {
