@@ -229,6 +229,7 @@ function check(name, cond, extra) {
     console.log('TEST 1 — health');
     const h = (await axios.get(`${BRIDGE}/`)).data;
     check('mode = chatwoot-botpress-chat-api', h.mode === 'chatwoot-botpress-chat-api', JSON.stringify(h));
+    check('brain defaults to botpress', h.brain === 'botpress', JSON.stringify(h));
     const dbg = (await axios.get(`${BRIDGE}/debug/config`)).data;
     check('debug shows no secrets, chatWebhookId=true', dbg.botpress.chatWebhookId === true && !JSON.stringify(dbg).includes('test-token'));
 
@@ -236,6 +237,7 @@ function check(name, cond, extra) {
     state.cwStatus = 'open';
     const s = (await axios.post(`${BRIDGE}/widget/session`, { name: 'إياد', userData: { progress: '64' } })).data;
     check('session returns conversationId', s.conversationId === '9001', JSON.stringify(s));
+    check('no widget token without WIDGET_SESSION_SECRET (response unchanged)', !('token' in s));
     check('new widget conversation is forced to pending', state.cwStatus === 'pending', `status=${state.cwStatus}`);
     const createsAfterFirstSession = state.cwConversations;
     const s2 = (await axios.post(`${BRIDGE}/widget/session`, { existingConversationId: s.conversationId, name: 'إياد', userData: { progress: '64' } })).data;

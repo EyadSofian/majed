@@ -8,6 +8,10 @@
  *   GET  {bridge}/widget/messages       → conversation transcript (restore/history)
  *   GET  {bridge}/widget/conversations  → summaries for the history list
  *
+ * /widget/session returns a per-conversation `token` when the bridge has WIDGET_SESSION_SECRET.
+ * It is stored next to the conversation id and sent back as the X-Majed-Token header (or
+ * ?token= for EventSource), so only this browser can read or write its conversations.
+ *
  * Configure before this script loads:
  *   window.MajedConfig = {
  *     bridgeUrl:       'https://your-bridge.up.railway.app',   // REQUIRED
@@ -53,7 +57,7 @@
   window.__majedWidgetLoaded = true;
 
   // bump on every release; AVATAR_VERSION = sha256[0:16] of public/majed-avatar.png
-  var WIDGET_VERSION = '4.14.0';
+  var WIDGET_VERSION = '4.16.0';
   var AVATAR_VERSION = 'a73382e0227f2703';
   var ODOO_AVATAR_PATH = '/ai_user_context_webhook/static/src/img/majed-avatar.png';
 
@@ -393,6 +397,7 @@
   var ctxPromise = null;          // current user-context fetch
   var ctxRequestSeq = 0;          // prevents an older auth response winning a race
   var seenIds = {};               // message-id de-dup between transcript + SSE
+  var convTokens = {};            // conversationId -> token issued by /widget/session
   var loadingTranscript = false;  // buffer SSE renders while a transcript loads
   var pendingEvents = [];
   var pendingFile = null;         // file picked but not sent yet
@@ -975,7 +980,7 @@
     setSubscribeMsg(msg, 'جاري الاشتراك…');
     fetch(BRIDGE + '/widget/subscribe', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(convId, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         email: email,
         name: userData.name || '',
@@ -1264,26 +1269,72 @@
   function storageKey() { return STORE_PREFIX + uid(); }
   function listKey() { return LIST_PREFIX + uid(); }
 
-  function loadStoredConv() {
+  function loadStoredRecord() {
     try {
       var raw = localStorage.getItem(storageKey());
-      if (!raw) return '';
+      if (!raw) return null;
       var d = JSON.parse(raw);
-      if (!d || !d.conversationId) return '';
-      if (Date.now() - (d.ts || 0) > 14 * 24 * 60 * 60 * 1000) return '';
-      return String(d.conversationId);
-    } catch (e) { return ''; }
+      if (!d || !d.conversationId) return null;
+      if (Date.now() - (d.ts || 0) > 14 * 24 * 60 * 60 * 1000) return null;
+      return { id: String(d.conversationId), token: d.token ? String(d.token) : '' };
+    } catch (e) { return null; }
+  }
+  function loadStoredConv() {
+    var rec = loadStoredRecord();
+    return rec ? rec.id : '';
   }
   function saveStoredConv(id) {
-    try { localStorage.setItem(storageKey(), JSON.stringify({ conversationId: id, ts: Date.now() })); } catch (e) {}
+    var rec = { conversationId: id, ts: Date.now() };
+    var t = tokenFor(id);
+    if (t) rec.token = t;
+    try { localStorage.setItem(storageKey(), JSON.stringify(rec)); } catch (e) {}
+  }
+  // conversation tokens: memory first, then the stored records (current + history list)
+  function setToken(id, token) { if (id && token) convTokens[String(id)] = String(token); }
+  function tokenFor(id) {
+    if (!id) return '';
+    id = String(id);
+    if (convTokens[id]) return convTokens[id];
+    var rec = loadStoredRecord();
+    if (rec && rec.id === id && rec.token) return (convTokens[id] = rec.token);
+    try {
+      var arr = JSON.parse(localStorage.getItem(listKey()) || '[]');
+      for (var i = 0; arr instanceof Array && i < arr.length; i++) {
+        if (arr[i] && String(arr[i].id) === id && arr[i].token) return (convTokens[id] = String(arr[i].token));
+      }
+    } catch (e) {}
+    return '';
+  }
+  // The page the customer is on, sent with each message so the bot knows where they are.
+  // Stable for the same page (no time, no ids); pathname only, never the query string.
+  // course: only on a single course/product page (the same check and name the course teaser uses).
+  function pageInfo() {
+    var p = {};
+    try {
+      var path = String(location.pathname || '').slice(0, 300);
+      if (path) p.path = path;
+      var title = String(document.title || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      if (title) p.title = title;
+      var course = tzMatchesPage(COURSE_TEASER) ? pageCourseName() : '';
+      if (course) p.course = course;
+    } catch (e) {}
+    return p;
+  }
+  function authHeaders(id, headers) {
+    headers = headers || {};
+    var t = tokenFor(id);
+    if (t) headers['X-Majed-Token'] = t;
+    return headers;
   }
   // history list (newest first, max 10) — the widget remembers its own conversations
   function listConvs() {
     try {
       var arr = JSON.parse(localStorage.getItem(listKey()) || '[]');
       if (!(arr instanceof Array)) arr = [];
-      var legacy = loadStoredConv();
-      if (legacy && !arr.some(function (e) { return String(e.id) === legacy; })) arr.push({ id: legacy, ts: Date.now() });
+      var legacy = loadStoredRecord();
+      if (legacy && !arr.some(function (e) { return String(e.id) === legacy.id; })) {
+        arr.push(legacy.token ? { id: legacy.id, ts: Date.now(), token: legacy.token } : { id: legacy.id, ts: Date.now() });
+      }
       return arr;
     } catch (e) { return []; }
   }
@@ -1291,7 +1342,10 @@
     if (!id) return;
     try {
       var arr = listConvs().filter(function (e) { return String(e.id) !== String(id); });
-      arr.unshift({ id: String(id), ts: Date.now() });
+      var entry = { id: String(id), ts: Date.now() };
+      var t = tokenFor(id);
+      if (t) entry.token = t;
+      arr.unshift(entry);
       localStorage.setItem(listKey(), JSON.stringify(arr.slice(0, 10)));
     } catch (e) {}
   }
@@ -1300,7 +1354,9 @@
 
   function openStream() {
     if (!convId || es) return;
-    es = new EventSource(BRIDGE + '/widget/stream?conversationId=' + encodeURIComponent(convId));
+    var t = tokenFor(convId);  // EventSource cannot send headers
+    es = new EventSource(BRIDGE + '/widget/stream?conversationId=' + encodeURIComponent(convId) +
+      (t ? '&token=' + encodeURIComponent(t) : ''));
     es.addEventListener('message', function (ev) {
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (loadingTranscript) { pendingEvents.push(m); return; }
@@ -1340,7 +1396,7 @@
   // transcript restore (reopen / switch from history)
   function loadMessages(id) {
     loadingTranscript = true;
-    return fetch(BRIDGE + '/widget/messages?conversationId=' + encodeURIComponent(id))
+    return fetch(BRIDGE + '/widget/messages?conversationId=' + encodeURIComponent(id), { headers: authHeaders(id) })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
         var msgs = (d && d.messages) || [];
@@ -1374,13 +1430,14 @@
     return ensureCtx().then(function () {
       var existingConversationId = forceNew ? '' : loadStoredConv();
       return fetch(BRIDGE + '/widget/session', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: authHeaders(existingConversationId, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ name: userData.name, email: userData.email, userData: userData, existingConversationId: existingConversationId })
       });
     }).then(function (r) { return r.json(); }).then(function (d) {
       sessionConfig = d || {};
       if (d && d.conversationId) {
         convId = d.conversationId;
+        setToken(convId, d.token);
         forceNew = false;
         saveStoredConv(convId);
         rememberConv(convId);
@@ -1408,10 +1465,10 @@
   }
   function postMsg(text, rep) {
     showTyping();
-    var body = { conversationId: convId, text: text, userData: userData };
+    var body = { conversationId: convId, text: text, userData: userData, page: pageInfo() };
     if (rep && rep.text) body.replyTo = { text: rep.text, role: rep.role };
     fetch(BRIDGE + '/widget/message', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: authHeaders(convId, { 'Content-Type': 'application/json' }),
       body: JSON.stringify(body)
     }).catch(function () { hideTyping(); addBot('تعذّر إرسال الرسالة.'); });
   }
@@ -1467,7 +1524,8 @@
       fd.append('conversationId', convId);
       if (caption) fd.append('caption', caption);
       try { fd.append('userData', JSON.stringify(userData)); } catch (e) {}
-      fetch(BRIDGE + '/widget/upload', { method: 'POST', body: fd })
+      try { fd.append('page', JSON.stringify(pageInfo())); } catch (e) {}
+      fetch(BRIDGE + '/widget/upload', { method: 'POST', headers: authHeaders(convId), body: fd })
         .then(function (r) {
           if (r.ok) return r.json();
           if (r.status === 413) throw new Error('الملف أكبر من ' + MAX_FILE_MB + 'MB — ابعت ملف أصغر 🙏');
@@ -1553,11 +1611,12 @@
       fd.append('file', blob, 'voice.' + ext);
       fd.append('conversationId', convId);
       fd.append('userData', JSON.stringify(userData));
+      try { fd.append('page', JSON.stringify(pageInfo())); } catch (e) {}
       // Show the customer's recording (audio player), NOT the transcript — the spoken text
       // stays private and only reaches the bot server-side. Then «ماجد يفكّر…» → رد ماجد.
       addVoiceNote(blob);
       showTyping();
-      fetch(BRIDGE + '/widget/voice', { method: 'POST', body: fd })
+      fetch(BRIDGE + '/widget/voice', { method: 'POST', headers: authHeaders(convId), body: fd })
         .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
         .then(function (res) {
           voiceSending = false;
@@ -1584,7 +1643,11 @@
         return;
       }
       var ids = entries.map(function (e) { return e.id; }).join(',');
-      fetch(BRIDGE + '/widget/conversations?ids=' + encodeURIComponent(ids))
+      // parallel list: the bridge returns only conversations whose token verifies (enforce mode)
+      var toks = entries.map(function (e) { return e.token || tokenFor(e.id) || ''; });
+      var hasToks = toks.some(function (t) { return !!t; });
+      fetch(BRIDGE + '/widget/conversations?ids=' + encodeURIComponent(ids) +
+        (hasToks ? '&tokens=' + encodeURIComponent(toks.join(',')) : ''))
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) {
           var list = (d && d.conversations) || [];
