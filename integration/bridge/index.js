@@ -29,6 +29,7 @@ const axios = require('axios');
 const { notify } = require('./notify');
 const { extractAssignee, isHumanAgentReply, Takeover } = require('./takeover');
 const wakeelk = require('./wakeelk');
+const widgetAuth = require('./widget-auth');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -170,6 +171,10 @@ const config = {
   timeoutWebhookUrl: (process.env.MAJED_TIMEOUT_WEBHOOK_URL || '').trim(),
   // Complaint handoffs also go to these mailboxes through the n8n notification (`to`).
   complaintNotifyEmails: splitList(process.env.COMPLAINT_NOTIFY_EMAILS),
+
+  // Widget conversation tokens (see widget-auth.js). off | warn | enforce; default off.
+  widgetAuthMode: widgetAuth.normalizeMode(process.env.WIDGET_AUTH),
+  widgetSessionSecret: process.env.WIDGET_SESSION_SECRET || '',
 };
 
 function minutesToMs(raw, fallback) {
@@ -234,11 +239,41 @@ app.use((req, res, next) => {
   const origin = allowedWidgetOrigin(req.headers.origin);
   if (origin) res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Vary', 'Origin');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Majed-Token');
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
   if (req.method === 'OPTIONS') return res.sendStatus(204);
   next();
 });
+
+// ── Widget conversation tokens ─────────────────────────────────────
+// The widget sends its token as X-Majed-Token (fetch) or ?token= (EventSource).
+const WIDGET_AUTH_EFFECTIVE = widgetAuth.effectiveMode(config.widgetAuthMode, config.widgetSessionSecret);
+if (WIDGET_AUTH_EFFECTIVE !== config.widgetAuthMode) {
+  console.warn(`⚠ WIDGET_AUTH=${config.widgetAuthMode} needs WIDGET_SESSION_SECRET — widget tokens are NOT checked.`);
+}
+
+function widgetTokenOf(req) {
+  return String(req.get('x-majed-token') || req.query?.token || '').trim();
+}
+
+// Token to hand back to the widget; empty object when no secret is set (response unchanged).
+function widgetTokenField(conversationId) {
+  const token = widgetAuth.signToken(config.widgetSessionSecret, cleanId(conversationId));
+  return token ? { token } : {};
+}
+
+// true = go on; false = a 401 problem document was sent (enforce mode only).
+function widgetAuthorized(req, res, conversationId, route) {
+  const id = cleanId(conversationId);
+  const token = widgetTokenOf(req);
+  const d = widgetAuth.decide(config.widgetAuthMode, config.widgetSessionSecret, id, token);
+  if (d.log) {
+    console.warn(`WIDGET-AUTH ${d.allow ? 'warn' : 'reject'} ${route} conv ${id || '?'}: ${token ? 'invalid' : 'missing'} token`);
+  }
+  if (d.allow) return true;
+  res.status(401).type('application/problem+json').json(widgetAuth.problem());
+  return false;
+}
 
 // «نور» widget static files: GET /majed-widget.js , /majed-avatar.png
 // Content hashes (computed once at boot) drive cache busting: the widget requests
@@ -2113,6 +2148,7 @@ app.get('/debug/config', (_req, res) => {
       handoff: config.notifyOnHandoff,
     },
     widgetOrigins: config.widgetOrigins,
+    widgetAuth: { mode: config.widgetAuthMode, effective: WIDGET_AUTH_EFFECTIVE, secret: Boolean(config.widgetSessionSecret) },
     welcome: { enabled: config.welcomeEnabled, card: config.welcomeCardEnabled },
     subscribe: {
       enabled: config.subscribeEnabled,
@@ -2131,6 +2167,7 @@ app.post('/widget/subscribe', async (req, res) => {
     const email = String(req.body?.email || '').trim().toLowerCase();
     if (!isValidEmail(email)) return res.status(400).json({ error: 'invalid_email' });
 
+    if (req.body?.conversationId && !widgetAuthorized(req, res, req.body.conversationId, 'subscribe')) return;
     const userData = req.body?.userData || {};
     const row = saveSubscriber({
       email,
@@ -2180,17 +2217,31 @@ app.post('/widget/session', async (req, res) => {
   try {
     const { name, email, userData, existingConversationId } = req.body || {};
 
+    // A conversation is resumed only with its token in enforce mode; without one a new
+    // conversation starts and the old id is never confirmed. off/warn resume as before and
+    // issue the token, so widgets from before tokens migrate.
+    let mayResume = true;
+    const resumeId = cleanId(existingConversationId);
+    if (resumeId) {
+      const token = widgetTokenOf(req);
+      const d = widgetAuth.decide(config.widgetAuthMode, config.widgetSessionSecret, resumeId, token);
+      if (d.log) console.warn(`WIDGET-AUTH ${d.allow ? 'warn' : 'reject'} session resume conv ${resumeId}: ${token ? 'invalid' : 'missing'} token`);
+      mayResume = d.allow;
+    }
+
     // ── Case 1: widget supplied an existing Chatwoot conv ID (resume or history open)
-    const reusable = await tryReuseConversation(existingConversationId);
+    const reusable = mayResume ? await tryReuseConversation(existingConversationId) : null;
     if (reusable) {
       console.log(`Widget session reuse: conv ${reusable.conversationId} (${reusable.status})`);
       prewarmBotpress(reusable.conversationId, reusable.status, { name, userData });
-      return res.json({ conversationId: reusable.conversationId, reused: true, status: reusable.status, subscribe: widgetSubscribeConfig() });
+      return res.json({ conversationId: reusable.conversationId, reused: true, status: reusable.status, subscribe: widgetSubscribeConfig(), ...widgetTokenField(reusable.conversationId) });
     }
 
     // ── Case 2: no conv ID (new conversation button) — search for existing contact
     //    by email so we keep one Chatwoot thread per trainee.
-    if (email) {
+    //    Not in enforce mode: the email comes from the browser and is not proof of identity,
+    //    so it must not hand out another conversation's token.
+    if (email && WIDGET_AUTH_EFFECTIVE !== 'enforce') {
       const existing = await findContactConversation(email);
       if (existing) {
         const cvId = existing.conversationId;
@@ -2214,7 +2265,7 @@ app.post('/widget/session', async (req, res) => {
           cleared.then(() => prewarmBotpress(cvId, 'pending', { name, userData }));
         }
         console.log(`Widget session reuse-by-email (${email}): conv ${cvId} — bot context reset`);
-        return res.json({ conversationId: cvId, reused: true, status: 'pending', subscribe: widgetSubscribeConfig() });
+        return res.json({ conversationId: cvId, reused: true, status: 'pending', subscribe: widgetSubscribeConfig(), ...widgetTokenField(cvId) });
       }
     }
 
@@ -2229,7 +2280,7 @@ app.post('/widget/session', async (req, res) => {
     convStatus.set(convId, 'pending');
     console.log(`Widget session new: contact ${contactId} → conv ${convId}`);
     prewarmBotpress(convId, 'pending', { name, userData });
-    return res.json({ conversationId: convId, reused: false, status: 'pending', subscribe: widgetSubscribeConfig() });
+    return res.json({ conversationId: convId, reused: false, status: 'pending', subscribe: widgetSubscribeConfig(), ...widgetTokenField(convId) });
   } catch (err) {
     console.error('session error:', err.response?.data || err.message);
     return res.status(500).json({ error: 'session_failed' });
@@ -2240,6 +2291,7 @@ app.post('/widget/session', async (req, res) => {
 app.get('/widget/stream', async (req, res) => {
   const convId = String(req.query.conversationId || '');
   if (!convId) return res.status(400).end();
+  if (!widgetAuthorized(req, res, convId, 'stream')) return;
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -2305,6 +2357,7 @@ app.post('/widget/message', async (req, res) => {
     let text = String(req.body?.text || '').trim();
     const userData = req.body?.userData || {};
     if (!convId || !text) return res.status(400).json({ error: 'missing_conversation_or_text' });
+    if (!widgetAuthorized(req, res, convId, 'message')) return;
 
     // Reply-to-message: prepend the quoted message so the bot (and the agent in
     // Chatwoot) see what the customer is replying to. Botpress' text payload has
@@ -2356,6 +2409,7 @@ app.post('/widget/upload', uploadMw.single('file'), async (req, res) => {
     let userData = {};
     try { userData = JSON.parse(req.body?.userData || '{}') || {}; } catch (_) {}
     if (!convId) return res.status(400).json({ error: 'missing_conversation' });
+    if (!widgetAuthorized(req, res, convId, 'upload')) return;
     if (!req.file) return res.status(400).json({ error: 'missing_file' });
 
     const kind = mimeKind(req.file.mimetype);
@@ -2442,6 +2496,7 @@ app.post('/widget/voice', uploadMw.single('file'), async (req, res) => {
     let userData = {};
     try { userData = JSON.parse(req.body?.userData || '{}') || {}; } catch (_) {}
     if (!convId) return res.status(400).json({ error: 'missing_conversation' });
+    if (!widgetAuthorized(req, res, convId, 'voice')) return;
     if (!req.file) return res.status(400).json({ error: 'missing_file' });
 
     let text = '';
@@ -2500,6 +2555,7 @@ app.get('/widget/messages', async (req, res) => {
   try {
     const convId = cleanId(req.query.conversationId);
     if (!convId) return res.status(400).json({ error: 'missing_conversation' });
+    if (!widgetAuthorized(req, res, convId, 'messages')) return;
 
     // up to 3 pages (~60 messages), oldest → newest
     let all = [];
@@ -2528,10 +2584,29 @@ app.get('/widget/messages', async (req, res) => {
 });
 
 // 3d) Conversation summaries for the widget history list.
-//     GET /widget/conversations?ids=12,15,18 (the widget remembers its own ids locally)
+//     GET /widget/conversations?ids=12,15,18&tokens=t12,t15,t18 (the widget remembers its own ids
+//     and tokens locally; tokens is a parallel list). In enforce mode only verified ids are returned.
 app.get('/widget/conversations', async (req, res) => {
   try {
-    const ids = [...new Set(String(req.query.ids || '').split(',').map(cleanId).filter(Boolean))].slice(0, 15);
+    const rawIds = String(req.query.ids || '').split(',');
+    const rawTokens = String(req.query.tokens || '').split(',');
+    const verified = new Set();
+    const asked = [];
+    rawIds.forEach((raw, i) => {
+      const id = cleanId(raw);
+      if (!id) return;
+      asked.push(id);
+      if (widgetAuth.verifyToken(config.widgetSessionSecret, id, String(rawTokens[i] || '').trim())) verified.add(id);
+    });
+    let ids = [...new Set(asked)];
+    if (WIDGET_AUTH_EFFECTIVE !== 'off') {
+      const failed = ids.filter((id) => !verified.has(id));
+      if (failed.length) {
+        console.warn(`WIDGET-AUTH ${WIDGET_AUTH_EFFECTIVE === 'enforce' ? 'reject' : 'warn'} conversations: no valid token for ${failed.join(',')}`);
+      }
+      if (WIDGET_AUTH_EFFECTIVE === 'enforce') ids = ids.filter((id) => verified.has(id));
+    }
+    ids = ids.slice(0, 15);
     if (!ids.length) return res.json({ conversations: [] });
 
     const results = await Promise.allSettled(
