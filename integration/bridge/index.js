@@ -2111,7 +2111,7 @@ app.get('/', (_req, res) => {
     brain: config.brain,
     inboxId: resolvedInboxId || 'unresolved',
     botpress: bpConfigured() ? 'chat-api' : 'NOT CONFIGURED',
-    wakeelk: wkConfigured() ? 'bridge-api' : 'NOT CONFIGURED',
+    ...(useWakeelk() ? { wakeelk: wkConfigured() ? 'bridge-api' : 'NOT CONFIGURED' } : {}),
   });
 });
 
