@@ -26,7 +26,7 @@ const tokenFor = (id) => crypto.createHmac('sha256', SECRET).update(`cw:${id}`).
 const state = {
   cwMessages: [],
   cwStatus: 'pending',
-  cwAttrs: {},
+  cwAttrsById: {}, // conversation id -> custom_attributes
   assignments: [],
   cwConversations: 0,
   notifications: [],
@@ -169,10 +169,10 @@ function mockApp() {
     r.json({ payload: msgs.slice(-20) });
   });
   m.get('/api/v1/accounts/2/conversations/:id', (q, r) => {
-    r.json({ id: Number(q.params.id), status: state.cwStatus, custom_attributes: state.cwAttrs, last_non_activity_message: null, last_activity_at: 1760000001 });
+    r.json({ id: Number(q.params.id), status: state.cwStatus, custom_attributes: state.cwAttrsById[q.params.id] || {}, last_non_activity_message: null, last_activity_at: 1760000001 });
   });
   m.post('/api/v1/accounts/2/conversations/:id/custom_attributes', (q, r) => {
-    state.cwAttrs = { ...(q.body.custom_attributes || {}) };
+    state.cwAttrsById[q.params.id] = { ...(q.body.custom_attributes || {}) };
     r.json({ ok: true });
   });
   m.post('/api/v1/accounts/2/conversations/:id/toggle_status', (q, r) => {
@@ -220,7 +220,7 @@ function mockApp() {
     r.json({ id: `conv_${q.params.ext}`, externalId: q.params.ext, status: 'idle' });
   });
 
-  m.get('/__state', (_q, r) => r.json(state));
+  m.get('/__state', (_q, r) => r.json({ ...state, cwAttrs: state.cwAttrsById['9001'] || {} }));
   return m;
 }
 
@@ -308,7 +308,10 @@ const customerText = (s) => String(s.body?.message?.text || '').split('\n\n').po
     name: 'إياد', email: 'eyad@example.com', enrolled_courses: '2', remaining_lessons: '7', progress_percent: '64',
     courses_json: JSON.stringify([{ course_name: 'التصميم الداخلي', progress_percentage: 64, remaining_lessons: 7, next_lesson: { next_lesson_title: 'الإضاءة' } }]),
   };
-  const send = (text, token, extra = {}) => axios.post(`${BRIDGE}/widget/message`, { conversationId: '9001', text, userData, ...extra },
+  // what the widget sends as `page`; the query string must never reach the model
+  const page = { path: '/shop/interior-design-101?access_token=leak#top', title: 'التصميم الداخلي | Engosoft', course: 'التصميم الداخلي', extra: 'x' };
+  const cleanPage = { path: '/shop/interior-design-101', title: 'التصميم الداخلي | Engosoft', course: 'التصميم الداخلي' };
+  const send = (text, token, extra = { page }) => axios.post(`${BRIDGE}/widget/message`, { conversationId: '9001', text, userData, ...extra },
     { headers: token ? { 'X-Majed-Token': token } : {}, validateStatus: () => true });
 
   try {
@@ -368,6 +371,13 @@ const customerText = (s) => String(s.body?.message?.text || '').split('\n\n').po
     const second = st.wkSends.find((x) => customerText(x) === 'سؤال تاني');
     check('second message: no prefix, attributes still sent',
       second && second.body.message.text === 'سؤال تاني' && second.body.user.attributes.isEnrolled === true);
+    check('metadata: welcomeShown + validated page (no query, no extra keys)',
+      JSON.stringify(first.body?.metadata) === JSON.stringify({ welcomeShown: true, page: cleanPage }), JSON.stringify(first.body?.metadata));
+    check('metadata is stable for the same page (no time, no ids)',
+      second && JSON.stringify(second.body.metadata) === JSON.stringify(first.body.metadata));
+    check('no widget token, bridge key or query string in anything sent to Wakeelk',
+      !JSON.stringify(st.wkSends.map((x) => x.body)).includes(token) && !JSON.stringify(st.wkSends.map((x) => x.body)).includes(BRIDGE_KEY) &&
+      !JSON.stringify(st.wkSends.map((x) => x.body)).includes('access_token'));
 
     console.log('W4 — [[buttons: …]] → input_select; tags never shown');
     await send('أزرار', token);
@@ -475,6 +485,7 @@ const customerText = (s) => String(s.body?.message?.text || '').split('\n\n').po
     fd.append('conversationId', '9001');
     fd.append('caption', 'شوف الصورة');
     fd.append('userData', '{}');
+    fd.append('page', JSON.stringify({ path: '/my/courses', title: 'دوراتي' }));
     const upNo = await fetch(`${BRIDGE}/widget/upload`, { method: 'POST', body: fd });
     check('upload without token → 401', upNo.status === 401);
     const up = await fetch(`${BRIDGE}/widget/upload`, { method: 'POST', body: fd, headers: { 'X-Majed-Token': token } });
@@ -485,6 +496,8 @@ const customerText = (s) => String(s.body?.message?.text || '').split('\n\n').po
     check('image message with url + caption + externalMessageId + Idempotency-Key',
       img && /\/up\/\d+\.png$/.test(img.body.message.url) && img.body.message.caption === 'شوف الصورة' &&
       /^cw-msg-\d+$/.test(img.body.externalMessageId) && /^cw-9001-m\d+$/.test(img.headers['idempotency-key']), JSON.stringify(img && img.body));
+    check('upload carries the page from the multipart form as metadata',
+      img && JSON.stringify(img.body.metadata) === JSON.stringify({ welcomeShown: true, page: { path: '/my/courses', title: 'دوراتي' } }), JSON.stringify(img && img.body.metadata));
 
     console.log('W12 — enforce: resume, history and transcript need the token');
     const created = (await snap()).cwConversations;
@@ -545,6 +558,7 @@ const customerText = (s) => String(s.body?.message?.text || '').split('\n\n').po
     check('guest: attributes { isEnrolled: false } only, no prefix',
       g1 && g1.body.message.text === 'زائر أول' && JSON.stringify(g1.body.user.attributes) === '{"isEnrolled":false}', g1 && JSON.stringify(g1.body));
     check('guest second message: same attributes, no prefix', g2 && g2.body.message.text === 'زائر ثاني' && g2.body.user.attributes.isEnrolled === false);
+    check('no welcome shown and no page → no metadata at all', g1 && !('metadata' in g1.body), g1 && JSON.stringify(g1.body.metadata));
   } catch (e) {
     fail++;
     console.error('FATAL test error:', e.response ? `${e.response.status} ${JSON.stringify(e.response.data)}` : e.stack || e.message);
