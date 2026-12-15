@@ -145,26 +145,34 @@ The `wk_*` attributes stay on the Chatwoot conversations and are ignored.
 - **Messages to the agent.** Text as `text`; images as `image` (with the caption);
   other files as `file` (a caption follows as text); voice notes still go through
   Deepgram and the transcript is sent as text.
-- **Trainee context.** Every message carries `user.attributes` from Odoo:
-  `isEnrolled`, `name`, `email`, `enrolledCourses`, `progressPercent` and the top 3
-  `courses` (`name`, `progress`, `remainingLessons`, `nextLesson`). `isEnrolled` is
-  true when `enrolled_courses > 0` or `courses_json` is not empty. Wakeelk agents do
-  not read `user.attributes` yet, so the first message (and any message after the
-  context changes) also carries the hidden text block: the welcome note, then a line
-  `isEnrolled: true|false` and the JSON. Guests get `isEnrolled: false` once. This
-  block is never written to Chatwoot or the widget (TODO ADR-107: drop it once
-  agents read attributes).
+- **Trainee context (ADR-107).** The customer's text is sent as it is; nothing is
+  hidden in it. Every message carries `user.attributes` from Odoo: `isEnrolled`,
+  `name`, `email`, `enrolledCourses`, `progressPercent` and the top 3 `courses`
+  (`name`, `progress`, `remainingLessons`, `nextLesson`). `isEnrolled` is true when
+  `enrolled_courses > 0` or `courses_json` is not empty; guests get
+  `{ "isEnrolled": false }`. Every message, upload and voice note also carries
+  `metadata`: `welcomeShown: true` when the widget already greeted the customer and
+  showed its quick choices in this Chatwoot thread (left out otherwise), and `page`
+  = `{ path, title, course }` from the widget (pathname only, never the query string;
+  `course` only on a single course page; strings capped at 300/200/200 characters).
+  The agent reads attributes and metadata as a `<user_context>` block that it gets
+  again only when they change, so metadata holds no timestamps or ids. **Never put a
+  token in attributes or metadata: the model reads both.** The agent needs ADR-107
+  (Wakeelk agents that read user context); with an older agent the context is simply
+  not seen.
 - **Replies.** Wakeelk messages are shown with the same bubbles as Botpress ones:
   text; a text whose **last line** is `[[buttons: A | B | C]]` becomes buttons
   (label = value, at most 8) with that line removed; `choice` / `dropdown` options;
   `card` / `carousel` (`url` actions become link buttons, `postback` / `say` become
   buttons that send their value); images and files. Any other `[[…]]` tag is removed
   before a customer sees the text.
-- **Handoff.** The agent's handoff tool gives a reason `شكوى: <summary>` or
-  `مبيعات: <summary>`. The bridge runs the usual handoff (status open, team
-  `WAKEELK_HANDOFF_TEAM_ID`, 3-hour auto-return, private summary note, n8n `handoff`
-  alert) and adds `category` (`complaint` or `sales`) to the alert; complaints also
-  carry `to` from `COMPLAINT_NOTIFY_EMAILS`. The agent's own "سيتم تحويلك الآن…"
+- **Handoff.** The agent's handoff tool gives a reason `شكوى: <…>` or
+  `مبيعات: <…>` and (ADR-107) a model-written `summary`. The bridge runs the usual
+  handoff (status open, team `WAKEELK_HANDOFF_TEAM_ID`, 3-hour auto-return, private
+  summary note, n8n `handoff` alert). The note and the alert use the agent's
+  `summary`; when it is empty they use the reason without its `شكوى:` / `مبيعات:`
+  prefix. The alert also gets `category` (`complaint` or `sales`, from that prefix);
+  complaints also carry `to` from `COMPLAINT_NOTIFY_EMAILS`. The agent's own "سيتم تحويلك الآن…"
   message of that turn is still delivered; later turns wait for the human as before.
 - **Giving the conversation back.** The bridge calls
   `POST /conversations/{id}/handoff/release` when the 3-hour auto-return fires and
