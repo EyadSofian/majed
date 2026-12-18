@@ -92,6 +92,17 @@ function json(status, body) {
   assert.deepStrictEqual(card.actions[0], { label: 'التفاصيل', url: 'https://engosoft.com/shop/design-1' });
   assert.deepStrictEqual(card.actions[1], { label: 'سجلني', value: 'enroll_design' });
   assert.deepStrictEqual(card.actions[2], { label: 'السعر؟', value: 'كم السعر؟' });
+  // A page card from Wakeelk (ADR-093) labels its link with the site's name; the widget says what it opens.
+  const page = wk.toBotPayload({
+    type: 'card', title: 'دورة تكييف وتبريد شاملة', imageUrl: 'https://engosoft.com/web/image/product.template/1223/image_1024',
+    actions: [{ type: 'url', label: 'engosoft.com', value: 'https://engosoft.com/shop/hvac-system-design-1223' }],
+  });
+  assert.deepStrictEqual(page.actions[0], { label: 'تفاصيل الدورة والتسجيل', url: 'https://engosoft.com/shop/hvac-system-design-1223' });
+  const pack = wk.toBotPayload({
+    type: 'carousel',
+    items: [{ title: 'مسار BIM', imageUrl: 'https://engosoft.com/i.png', actions: [{ type: 'url', label: 'www.engosoft.com', value: 'https://engosoft.com/training_package/bim-mep-professional-track-12' }] }],
+  });
+  assert.strictEqual(pack.items[0].actions[0].label, 'تفاصيل المسار والتسجيل');
   const carousel = wk.toBotPayload({ type: 'carousel', items: [{ title: 'أ' }, { title: 'ب', actions: [] }] });
   assert.strictEqual(carousel.items.length, 2);
   assert.deepStrictEqual(wk.toBotPayload({ type: 'image', url: 'https://x/a.png', caption: 'صورة' }),

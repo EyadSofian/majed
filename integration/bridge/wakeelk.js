@@ -117,6 +117,17 @@ function stripTags(text) {
 
 // ── Wakeelk BotMessage → payload understood by index.js normalizeBotMessages ──
 
+// Wakeelk page cards (ADR-093) label their link with the site's name ("engosoft.com"). On a course
+// or track card the visitor should read what the button opens.
+const HOST_LABEL_RE = /^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+function linkLabel(label, url) {
+  const clean = stripTags(label);
+  if (clean && !HOST_LABEL_RE.test(clean)) return clean;
+  if (/\/training_package\//.test(url || '')) return 'تفاصيل المسار والتسجيل';
+  if (/\/shop\//.test(url || '')) return 'تفاصيل الدورة والتسجيل';
+  return clean || 'فتح الصفحة';
+}
+
 function cardBody(c) {
   const body = c || {};
   return {
@@ -126,7 +137,7 @@ function cardBody(c) {
     actions: (Array.isArray(body.actions) ? body.actions : [])
       .filter((a) => a && a.label && a.value)
       .map((a) => (a.type === 'url'
-        ? { label: stripTags(a.label) || a.value, url: a.value }
+        ? { label: linkLabel(a.label, a.value), url: a.value }
         : { label: stripTags(a.label) || a.value, value: a.value })),
   };
 }
