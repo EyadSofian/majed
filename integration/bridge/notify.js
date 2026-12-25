@@ -17,6 +17,10 @@ function line(label, value) {
   return value ? `${label}: ${value}\n` : '';
 }
 
+// Wakeelk handoffs carry a category (from the agent's `شكوى:` / `مبيعات:` reason). The whole
+// `data` object is posted too, so n8n can route on `category` and email `to` for complaints.
+const CATEGORY_LABELS = { complaint: 'شكوى', sales: 'مبيعات' };
+
 function compose(kind, data = {}) {
   if (kind === 'live_chat') {
     return {
@@ -36,6 +40,7 @@ function compose(kind, data = {}) {
       text:
         'ماجد حوّل محادثة لفريق خدمة العملاء.\n\n' +
         line('السبب', data.reason) +
+        line('النوع', CATEGORY_LABELS[data.category] || data.category) +
         line('ملخص', data.summary) +
         line('محادثة Chatwoot', data.convUrl || data.convId),
     };
