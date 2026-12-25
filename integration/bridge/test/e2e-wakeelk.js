@@ -533,6 +533,8 @@ const customerText = (s) => String(s.body?.message?.text || '').split('\n\n').po
     await sleep(300);
     st = await snap();
     check('wk_gen bumped to 1', Number(st.cwAttrs.wk_gen) === 1, JSON.stringify(st.cwAttrs));
+    const other = (await axios.post(`${BRIDGE}/widget/session`, { name: 'يوسف', email: 'yad@example.com', userData: {} })).data;
+    check('a partly matching email never opens another person\'s conversation', other.conversationId !== '9001' && other.reused === false, JSON.stringify({ id: other.conversationId, reused: other.reused }));
     await send('بداية جديدة', token);
     await sleep(700);
     st = await snap();

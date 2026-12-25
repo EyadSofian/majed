@@ -491,7 +491,10 @@ async function findContactConversation(email) {
       }
     );
     const contacts = data?.payload?.contacts || [];
-    const contact = contacts.find((c) => c.email === email) || contacts[0];
+    // Exact match only: Chatwoot's search is partial, and another person's contact would hand over
+    // their conversation.
+    const wanted = String(email).trim().toLowerCase();
+    const contact = contacts.find((c) => String(c.email || '').trim().toLowerCase() === wanted);
     if (!contact) return null;
 
     const { data: cd } = await axios.get(
