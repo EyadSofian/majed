@@ -181,6 +181,18 @@ function json(status, body) {
   const notEnrolled = wk.buildAttributes({ name: 'سارة', enrolled_courses: '0', progress_percent: '0', courses_json: '[]' });
   assert.deepStrictEqual(notEnrolled, { isEnrolled: false, name: 'سارة' });
   assert.deepStrictEqual(wk.buildAttributes({}), { isEnrolled: false });
+
+  // The shape Odoo's ai_user_context_webhook really sends, with a finished course first.
+  const odoo = (name, progress, next) => ({
+    course_name: name, progress_percentage: progress, remaining_lessons: progress >= 100 ? 0 : 4,
+    current_position_in_course: { next_lesson_id: next ? 5 : null, next_lesson_title: next },
+  });
+  const real = wk.buildAttributes({
+    enrolled_courses: '4',
+    courses_json: JSON.stringify([odoo('منتهية', 100, null), odoo('PMP', 20, 'إدارة النطاق'), odoo('Revit', 0, 'المقدمة'), odoo('HVAC', 55, 'الأحمال')]),
+  });
+  assert.deepStrictEqual(real.courses.map((c) => c.name), ['PMP', 'Revit', 'HVAC']);
+  assert.deepStrictEqual(real.courses.map((c) => c.nextLesson), ['إدارة النطاق', 'المقدمة', 'الأحمال']);
   assert.deepStrictEqual(wk.buildAttributes({ courses_json: 'not json' }), { isEnrolled: false });
   assert.strictEqual(wk.contextBlock, undefined, 'no hidden text prefix since ADR-107');
   const user = wk.buildUser('', { name: 'إياد', email: 'bad-email', phone: '+966500000000' });

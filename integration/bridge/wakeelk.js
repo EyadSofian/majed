@@ -323,13 +323,21 @@ function buildAttributes(userData) {
   const progress = numberOrNull(d.progress_percent);
   if (progress !== null && (attrs.isEnrolled || progress > 0)) attrs.progressPercent = progress;
   if (courses.length) {
-    attrs.courses = courses.slice(0, 3).map((c) => {
+    // Only three fit: courses still being studied come before the finished ones.
+    const finished = (c) => Number(c && (c.progress_percentage != null ? c.progress_percentage : c.progress)) >= 100;
+    const ordered = [...courses.filter((c) => !finished(c)), ...courses.filter(finished)];
+    attrs.courses = ordered.slice(0, 3).map((c) => {
       const item = { name: firstText(c && c.course_name, c && c.name) };
       const p = numberOrNull(c && (c.progress_percentage != null ? c.progress_percentage : c.progress));
       if (p !== null) item.progress = p;
       const left = numberOrNull(c && c.remaining_lessons);
       if (left !== null) item.remainingLessons = left;
-      const next = firstText(c && c.next_lesson && c.next_lesson.next_lesson_title, c && c.next_lesson_title);
+      // Odoo (ai_user_context_webhook) puts it under current_position_in_course.
+      const next = firstText(
+        c && c.current_position_in_course && c.current_position_in_course.next_lesson_title,
+        c && c.next_lesson && c.next_lesson.next_lesson_title,
+        c && c.next_lesson_title
+      );
       if (next) item.nextLesson = next;
       return item;
     });
