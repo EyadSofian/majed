@@ -208,15 +208,24 @@ on tap), `getinfo`, register, call. If that fails, the call screen links to that
   (inbound route, business hours, concurrent calls), not by hiding the code.
 - The host site must be HTTPS and must not block the microphone (`Permissions-Policy`) or the PBX
   domain (`Content-Security-Policy`: `script-src`, `connect-src` incl. `wss:`).
-- No answer (60 s, busy, rejected, or the customer hangs up after 15 s of ringing): the chat opens and
-  sends «اتصلت بالفريق من الموقع ولم يرد أحد.» The agent's prompt reacts to that exact sentence: it
-  collects the contact details and hands off with `مكالمة: …`. Change both together. If an IVR or a
-  queue picks up, the PBX reports the call as answered and this does not run.
+- Every call is written to the visitor's Chatwoot conversation as private notes, guests included: one
+  when it starts ringing (with the page) and one with the result: answered, not answered, hung up
+  before an answer, or failed. The widget posts them to `POST /widget/call`; the note texts live in
+  `calls.js`, and the browser only names the event. A conversation is created if there is none.
 - While it rings, the customer can add a phone number (optional). The button text changes on every call
   (`PH_TEXTS` in the widget: contact, offers, new courses). The number is saved at once through
   `/widget/subscribe` as a private Chatwoot note with its purpose, and it is in the subscribers CSV. If no one
-  answers it is also added to the missed-call sentence. Set `PHONE_LEAD_WEBHOOK_URL` to post each number to n8n;
-  phone rows never go to `SUBSCRIBE_WEBHOOK_URL`, which expects an e-mail.
+  answers, the form below is skipped and the number goes to Majed after «رقمي: ».
+  Set `PHONE_LEAD_WEBHOOK_URL` to post each number to n8n; phone rows never go to `SUBSCRIBE_WEBHOOK_URL`, which expects an e-mail.
+- No answer (60 s, busy, rejected, or the customer hangs up after 15 s of ringing): the call screen
+  asks for a phone number or e-mail. It is stored as a private note (`POST /widget/call-contact`)
+  before the widget moves on. Then the chat opens and sends «اتصلت بالفريق من الموقع ولم يرد أحد.»,
+  followed by the number when one was left. With the field untouched for 20 seconds, the chat opens
+  without a number. The agent's prompt reacts to that exact sentence: it collects what is missing and
+  hands off with `مكالمة: …`. Change both together. If an IVR or a queue picks up, the PBX reports the
+  call as answered and this does not run.
+- Local trial without ringing anyone: `node test/dev-stack.js`, then
+  `http://localhost:4810/test.html?guest=1&call=reject` (or `answer`, `ring`).
 - A full page load ends the call, so the browser asks before leaving during one.
 - Settings: see `MAJED_CALL_*` in `.env.example`. One page can opt out with `MajedConfig.call = false`.
 

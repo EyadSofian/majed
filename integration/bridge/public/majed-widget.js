@@ -4,6 +4,8 @@
  *   POST {bridge}/widget/session        → { conversationId }
  *   GET  {bridge}/widget/stream         → SSE (bot + agent replies, real-time)
  *   POST {bridge}/widget/message        → send customer message (+ trainee userData)
+ *   POST {bridge}/widget/call           → call step (ringing/answered/missed) → Chatwoot private note
+ *   POST {bridge}/widget/call-contact   → phone or e-mail left after a missed call → private note
  *   POST {bridge}/widget/upload         → send customer attachment (multipart)
  *   GET  {bridge}/widget/messages       → conversation transcript (restore/history)
  *   GET  {bridge}/widget/conversations  → summaries for the history list
@@ -686,7 +688,7 @@
     '.mjd-hist-new svg{width:18px;height:18px}',
     '/* call screen */',
     '.mjd-call{position:absolute;inset:0;z-index:10;display:none;flex-direction:column;background:linear-gradient(160deg,#1b57d6,#0047bb 55%,#01174e);color:#fff}',
-    '.mjd-call.mjd-on{display:flex}',
+    '.mjd-call.mjd-on{display:flex;container-type:size}',
     '.mjd-call-top{display:flex;justify-content:space-between;padding:16px}',
     '.mjd-call-top button{height:44px;min-width:44px;padding:0 14px;border:0;border-radius:10px;background:rgba(255,255,255,.16);color:#fff;font-size:13px;font-weight:500;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px}',
     '.mjd-call-top button:hover{background:rgba(255,255,255,.26)}',
@@ -728,6 +730,25 @@
     '.mjd-call.mjd-ph-on .mjd-call-ava .mjd-cut{width:124px;margin-left:-62px}',
     '.mjd-call-time{font-size:32px;line-height:1.4;font-weight:500;font-variant-numeric:tabular-nums;margin-top:8px;display:none}',
     '.mjd-call[data-st="live"] .mjd-call-time{display:block}',
+    '.mjd-call-form{display:none;width:100%;margin-top:20px;text-align:start}',
+    '.mjd-call.mjd-missed .mjd-call-form{display:block}',
+    '.mjd-call-form label{display:block;font-size:13px;font-weight:600;line-height:1.6;margin-bottom:6px}',
+    '.mjd-call-form input{display:block;box-sizing:border-box;width:100%;height:48px;border:1.5px solid #fff;border-radius:10px;background:#fff;color:#01174e;padding:0 14px;font:inherit;font-size:16px;outline:0;text-align:start}',
+    '.mjd-call-form [aria-invalid="true"]{border-color:#ffb4b4}',
+    '.mjd-call-err{font-size:13px;line-height:1.7;color:#ffd9d9;margin-top:6px}',
+    '.mjd-call-err:empty{display:none}',
+    '.mjd-call-form button{display:block;width:100%;height:48px;margin-top:10px;border:0;border-radius:10px;background:#fff;color:#0047bb;font:inherit;font-size:15px;font-weight:700;cursor:pointer}',
+    '.mjd-call-form button:hover{background:#e8f2ff}',
+    '.mjd-call-form button:disabled{opacity:.6;cursor:default}',
+    '.mjd-call.mjd-missed .mjd-call-ava{width:96px;height:96px;margin-bottom:12px}',
+    '.mjd-call.mjd-missed .mjd-call-ava .mjd-fabpic{height:105px;border-radius:0 0 48px 48px}',
+    '.mjd-call.mjd-missed .mjd-call-ava .mjd-cut{width:107px;margin-left:-54px}',
+    '/* keyboard open: the form needs the room, the picture does not */',
+    '@container (max-height:500px){.mjd-call.mjd-missed .mjd-call-ava{display:none}.mjd-call.mjd-missed .mjd-call-form{margin-top:12px}}',
+    '.mjd-call.mjd-missed .mjd-call-alt{flex-direction:row}',
+    '.mjd-call.mjd-missed .mjd-call-alt button{flex:1;min-width:0}',
+    '.mjd-call.mjd-missed .mjd-call-alt #mjd-call-again{background:transparent;border-color:rgba(255,255,255,.6);color:#fff}',
+    '.mjd-call.mjd-missed .mjd-call-alt #mjd-call-again:hover{background:rgba(255,255,255,.14)}',
     '.mjd-call-ctl{display:flex;justify-content:center;gap:32px;padding:16px 16px 40px}',
     '.mjd-call-ctl button{border:0;padding:0;background:transparent;color:#fff;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:8px;font-size:13px;font-weight:500;width:80px}',
     '.mjd-call-ctl i{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.14);transition:background-color .15s ease}',
@@ -890,6 +911,12 @@
             '</form>' +
             '<div class="mjd-ph-ok" role="status">تم حفظ رقمك <bdi dir="ltr" id="mjd-ph-num"></bdi><button type="button" id="mjd-ph-edit">تعديل</button></div>' +
           '</div>' +
+          '<form class="mjd-call-form" id="mjd-call-form" novalidate>' +
+            '<label for="mjd-call-contact">رقم الجوال أو البريد الإلكتروني</label>' +
+            '<input id="mjd-call-contact" type="text" inputmode="tel" autocomplete="tel" maxlength="120" dir="auto" aria-describedby="mjd-call-err"/>' +
+            '<div class="mjd-call-err" id="mjd-call-err" role="alert"></div>' +
+            '<button type="submit" id="mjd-call-send">اطلب معاودة الاتصال</button>' +
+          '</form>' +
         '</div>' +
         '<div class="mjd-call-ctl">' +
           '<button type="button" id="mjd-call-mute" aria-pressed="false"></button>' +
@@ -2332,8 +2359,7 @@
     if (!forced && panel.classList.contains('mjd-open') && live && showSubscribeCard('exit')) return;
     removeSubscribeCard();
     closeMenu();
-    if (missTimer && callPhone) sendMissed(true); // ساب رقمه وقفل → الرقم يوصل من غير ما نفتح الشات
-    clearTimeout(missTimer); missTimer = 0; // العميل قفل بنفسه → منفتحش الشات عليه
+    clearMissed(); // العميل قفل بنفسه → منفتحش الشات عليه
     if (!callBusy()) hideCallScreen(); // مكالمة خلصت → المرة الجاية يفتح على الشات
     panel.classList.remove('mjd-open');
     root.classList.remove('mjd-opened');
@@ -2376,7 +2402,13 @@
   var callMuteBtn = document.getElementById('mjd-call-mute');
   var callAudio = document.getElementById('mjd-call-au');
   var callSeq = 0, callState = 'idle', callOp = null, callSes = null, callMuted = false;
-  var callTick = 0, callWait = 0, callT0 = 0, callRingAt = 0, missTimer = 0;
+  var callTick = 0, callWait = 0, callT0 = 0, callRingAt = 0;
+  var missTimer = 0, missPending = false; // مكالمة فايتة مستنية العميل يسيب رقمه أو يكمّل مع ماجد
+  var MISS_TO_CHAT_MS = 20000;            // ساب الخانة من غير ما يلمسها → ماجد يكمّل معاه في الشات
+  var callContactEl = document.getElementById('mjd-call-contact');
+  var callErrEl = document.getElementById('mjd-call-err');
+  var callSendBtn = document.getElementById('mjd-call-send');
+  var callId = '', callLogged = true, callLogReady = Promise.resolve();
 
   function callBusy() { return callState === 'prep' || callState === 'ring' || callState === 'live'; }
   function setCallState(st, msg) {
@@ -2408,6 +2440,7 @@
     try { if (ses) ses.terminate(); } catch (e) {}
     try { if (op) op.destroy(); } catch (e) {}
     callAudio.srcObject = null;
+    callEl.classList.remove('mjd-ph-on');
     callEl.classList.toggle('mjd-bad', !!bad);
     setCallState('done', msg);
   }
@@ -2433,7 +2466,8 @@
     document.getElementById('mjd-ph-lb').textContent = phText[2];
   }
   function savePhone(v) {
-    return startSession().then(function () {
+    // المحادثة بتتفتح أول ما المكالمة ترن → نستناها
+    return callLogReady.then(startSession).then(function () {
       if (!convId) throw new Error('no_session');
       return fetch(BRIDGE + '/widget/subscribe', {
         method: 'POST', headers: authHeaders(convId, { 'Content-Type': 'application/json' }),
@@ -2455,24 +2489,104 @@
     if (v === 'ok') document.getElementById('mjd-ph-num').textContent = callPhone;
     if (v === 'form') { phIn.value = callPhone; phIn.focus(); }
   }
-  function sendMissed(quiet) {
-    var t = missedCallText();
-    if (!callPhone) { openPanelAndSend(t); return; }
-    t += pageLang() === 'en' ? ' My number: ' : ' رقمي: ';
-    var shown = t + '\u2066' + callPhone + '\u2069'; t += callPhone;
-    if (quiet) startSession().then(function () { sendMessage(t, shown); });
-    else openPanelAndSend(t, shown);
+  // ---- تسجيل المكالمة في Chatwoot (نوت داخلية): بيرن ← اترد عليها / محدش رد / العميل قفل ----
+  // المكالمة نفسها بتشتغل لو التسجيل فشل — عمرها ما تستنى السيرفر.
+  function callPayload(event) {
+    var body = { conversationId: convId, callId: callId, event: event, page: pageInfo() };
+    if (event !== 'ringing') body.ringSeconds = Math.round((Date.now() - callRingAt) / 1000);
+    return JSON.stringify(body);
+  }
+  function newCallLog() {
+    callId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    callRingAt = Date.now();
+    callLogged = false;
+    callLogReady = startSession();
+  }
+  function logCallRinging() {
+    newCallLog();
+    callLogReady = callLogReady.then(function () { return postCall('ringing'); });
+  }
+  function postCall(event) {
+    if (!convId) return Promise.resolve();
+    return fetch(BRIDGE + '/widget/call', {
+      method: 'POST', headers: authHeaders(convId, { 'Content-Type': 'application/json' }), body: callPayload(event)
+    }).catch(function () {});
+  }
+  // نتيجة واحدة لكل مكالمة رنّت. leaving = الصفحة بتتقفل → sendBeacon عشان الطلب يوصل بعد القفل.
+  function logCallResult(event, leaving) {
+    if (callLogged) return;
+    callLogged = true;
+    if (!leaving) { var id = callId; callLogReady = callLogReady.then(function () { if (id === callId) return postCall(event); }); return; }
+    if (!convId || !navigator.sendBeacon) return;
+    var t = tokenFor(convId);
+    navigator.sendBeacon(BRIDGE + '/widget/call' + (t ? '?token=' + encodeURIComponent(t) : ''), callPayload(event));
+  }
+
+  function clearMissed() {
+    clearTimeout(missTimer); missTimer = 0; missPending = false;
+    callEl.classList.remove('mjd-missed');
+  }
+  function setCallError(msg) {
+    callErrEl.textContent = msg;
+    callContactEl.setAttribute('aria-invalid', msg ? 'true' : 'false');
   }
   function missedCall() {
     if (!callBusy()) return;
-    finishCall(callPhone ? 'لم يرد أحد الآن. ماجد سيكمل معك ليتصل بك الفريق على رقمك.' : 'لم يرد أحد الآن. ماجد سيأخذ بياناتك ليعاود الفريق الاتصال بك.');
-    missTimer = setTimeout(missedToChat, 2600);
+    if (!callId) newCallLog(); // الخط مشغول قبل ما يرن → برضه مكالمة محدش رد عليها
+    logCallResult('missed');
+    missPending = true;
+    if (callPhone) { // ساب رقمه وهي بترن → منطلبوش تاني
+      finishCall('لم يرد أحد الآن. ماجد سيكمل معك ليتصل بك الفريق على رقمك.');
+      missTimer = setTimeout(missedToChat, 2600);
+      return;
+    }
+    finishCall('لم يرد أحد الآن. اترك رقمك وسيتصل بك الفريق.');
+    setCallError('');
+    if (phEl.getAttribute('data-v') === 'form' && phIn.value) callContactEl.value = phIn.value; // كان بيكتبه ولسه محفظش
+    callEl.classList.add('mjd-missed');
+    if (!isPhone()) callContactEl.focus({ preventScroll: true });
+    missTimer = setTimeout(function () { if (!callContactEl.value) missedToChat(); }, MISS_TO_CHAT_MS);
   }
-  function missedToChat() {
-    clearTimeout(missTimer); missTimer = 0;
+  // contact = الرقم اللي العميل سابه (لو سابه) — بيروح لماجد مع نفس جملة التفعيل عشان ميسألش عنه تاني
+  function missedToChat(contact) {
+    clearMissed();
     hideCallScreen();
     subAfterReplyShown = true; // كارت الاشتراك مايقاطعش ماجد وهو بياخد البيانات
-    sendMissed();
+    var text = missedCallText();
+    contact = contact || callPhone;
+    if (contact) text += (contact === callPhone ? (pageLang() === 'en' ? ' My number: ' : ' رقمي: ') : (pageLang() === 'en' ? ' My contact: ' : ' للتواصل معي: ')) + '\u200e' + contact; // LRM: علامة + تفضل قبل الرقم في سطر عربي
+    openPanelAndSend(text);
+  }
+  function sendCallContact(e) {
+    e.preventDefault();
+    var value = callContactEl.value.trim();
+    clearTimeout(missTimer); missTimer = 0;
+    if (!value) { setCallError('اكتب رقم جوالك أو بريدك الإلكتروني.'); callContactEl.focus(); return; }
+    setCallError('');
+    callSendBtn.disabled = true;
+    startSession().then(function () {
+      if (!convId) throw new Error('session');
+      return fetch(BRIDGE + '/widget/call-contact', {
+        method: 'POST', headers: authHeaders(convId, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ conversationId: convId, contact: value })
+      });
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (!r.ok) throw new Error(d.error || 'failed');
+        return d.contact;
+      });
+    }).then(function (contact) {
+      callSendBtn.disabled = false;
+      callContactEl.value = '';
+      // العميل ممكن يكون قفل النافذة وهو مستني → الرقم اتسجل، ومنفتحش الشات عليه
+      if (missPending) missedToChat(contact);
+    }).catch(function (err) {
+      callSendBtn.disabled = false;
+      setCallError(err.message === 'invalid_contact'
+        ? 'الرقم أو البريد غير صحيح. اكتب الرقم مع رمز الدولة، مثل \u200e+966501234567\u200e.'
+        : 'تعذّر الإرسال. أعد المحاولة أو اكتب لماجد.');
+      callContactEl.focus();
+    });
   }
   function loadCallSdk() {
     if (window.YSWebRTC) return Promise.resolve();
@@ -2534,6 +2648,7 @@
     ses.on('accepted', function () {
       if (!alive()) return;
       clearTimeout(callWait);
+      logCallResult('answered');
       playCall(ses.remoteStream);
       callT0 = Date.now();
       setCallState('live', 'المكالمة جارية');
@@ -2556,7 +2671,8 @@
     showPanel();
     showCallScreen();
     if (callBusy()) return;
-    clearTimeout(missTimer); missTimer = 0;
+    clearMissed();
+    callId = ''; callLogged = true;
     var seq = ++callSeq;
     var alive = function () { return seq === callSeq; };
     callEl.classList.remove('mjd-bad');
@@ -2579,7 +2695,7 @@
     }).then(function (phone) {
       if (!alive()) return;
       setCallState('ring', 'جارٍ الاتصال بالفريق');
-      callRingAt = Date.now();
+      logCallRinging();
       phone.on('newRTCSession', function (d) { hookCall(d && d.session, alive); });
       callWait = setTimeout(function () { if (alive()) missedCall(); }, CALL_RING_MS);
       return phone.call(CALL_TARGET, { video: undefined }).then(function () {
@@ -2593,15 +2709,16 @@
       if (!alive()) return;
       var x = String((e && (e.name || '')) + ' ' + (e && e.message || ''));
       console.warn('[Majed] call failed:', x);
+      if (!/busy/.test(x)) logCallResult('failed'); // رنّت وبعدين فشلت تقنيًا
       if (/NotAllowed|Permission/i.test(x)) finishCall('نحتاج إذن الميكروفون لنسمعك. اسمح به من إعدادات المتصفح ثم أعد المحاولة.', true);
       else if (/NotFound/i.test(x)) finishCall('لا يوجد ميكروفون متصل بهذا الجهاز.');
-      else if (/busy/.test(x) || (callPhone && callState === 'ring')) missedCall();
+      else if (/busy/.test(x)) missedCall();
       else finishCall('تعذّر الاتصال. أعد المحاولة أو جرّب صفحة الاتصال.', true);
     });
   }
   // الرجوع للشات — المكالمة (لو شغالة) بتكمّل، والعدّاد بيفضل ظاهر على زر الهيدر
   function callToChat() {
-    if (missTimer) { missedToChat(); return; }
+    if (missPending) { missedToChat(); return; }
     hideCallScreen();
     startSession();
     if (!isPhone()) input.focus();
@@ -2613,7 +2730,7 @@
     document.getElementById('mjd-call-again').addEventListener('click', startCall);
     document.getElementById('mjd-call-end').addEventListener('click', function () {
       if (callState === 'ring' && Date.now() - callRingAt >= CALL_GAVE_UP_MS) missedCall();
-      else finishCall('انتهت المكالمة.');
+      else { logCallResult('cancelled'); finishCall('انتهت المكالمة.'); }
     });
     document.getElementById('mjd-ph-open').addEventListener('click', function () { setPhoneView('form'); });
     document.getElementById('mjd-ph-edit').addEventListener('click', function () { setPhoneView('form'); });
@@ -2645,7 +2762,11 @@
     window.addEventListener('beforeunload', function (e) {
       if (callState === 'live' || callState === 'ring') { e.preventDefault(); e.returnValue = ''; }
     });
-    window.addEventListener('pagehide', function () { finishCall(''); });
+    window.addEventListener('pagehide', function () {
+      logCallResult(Date.now() - callRingAt >= CALL_GAVE_UP_MS ? 'missed' : 'cancelled', true);
+      finishCall('');
+    });
+    document.getElementById('mjd-call-form').addEventListener('submit', sendCallContact);
   }
 
   // «إخفاء مؤقتًا»: يخفي الزر العائم ويسيب مقبض صغير على حافة الشاشة فيه صورة ماجد.

@@ -30,6 +30,7 @@ const { notify } = require('./notify');
 const { extractAssignee, isHumanAgentReply, Takeover } = require('./takeover');
 const wakeelk = require('./wakeelk');
 const widgetAuth = require('./widget-auth');
+const calls = require('./calls');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -628,10 +629,10 @@ function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i.test(String(email || '').trim());
 }
 
-// «أضف رقمك» on the call screen. Same rule as cleanPhone() in the widget.
+// «أضف رقمك» on the ringing call screen: a phone number only, not an e-mail.
 function cleanPhone(phone) {
-  const p = String(phone || '').replace(/[\s().-]/g, '');
-  return /^\+?\d{8,15}$/.test(p) ? p : '';
+  const contact = calls.normalizeContact(phone);
+  return contact.includes('@') ? '' : contact;
 }
 
 function subscriberStoreReady() {
@@ -1913,7 +1914,7 @@ async function wkSend(cwConvId, message, { name, userData, cwMessageId, page } =
   const body = { userId: wakeelk.externalUserId(id), user, message };
   // welcomeShown: the widget already greeted and showed its quick choices in this thread, so the
   // agent should answer the customer's choice instead of greeting again.
-  const metadata = wakeelk.buildMetadata({ welcomeShown: welcomedConvs.has(id) || st.welcomeSent, page });
+  const metadata = wakeelk.buildMetadata({ welcomeShown: welcomedConvs.has(id) || st.welcomeSent, page, conversationUrl: convUrl(id) });
   if (Object.keys(metadata).length) body.metadata = metadata;
   if (cwMessageId) body.externalMessageId = `cw-msg-${cwMessageId}`;
   const idempotencyKey = cwMessageId ? `cw-${id}-m${cwMessageId}` : '';
@@ -2409,6 +2410,61 @@ app.post('/widget/message', async (req, res) => {
   } catch (err) {
     console.error('message error:', err.response?.data || err.message);
     return res.status(500).json({ error: 'message_failed' });
+  }
+});
+
+// 3a) Browser phone call. The widget reports each step, and it becomes a private note so staff see
+//     that this visitor called and whether anyone answered. The note's text is chosen here.
+const callNotesSeen = lruSet(5000); // conv + call + event: a retry or the page-close beacon adds no second note
+const allowCallNote = calls.createLimiter({ max: 20, windowMs: 60 * 60 * 1000 });
+const allowCallContact = calls.createLimiter({ max: 5, windowMs: 60 * 60 * 1000 });
+
+function cwPrivateNote(convId, content) {
+  return cwSendMessage(convId, { content, messageType: 'outgoing', isPrivate: true });
+}
+
+// text/plain: navigator.sendBeacon (the page is closing) cannot send JSON across origins.
+app.post('/widget/call', express.text({ type: 'text/plain', limit: '8kb' }), async (req, res) => {
+  try {
+    const body = typeof req.body === 'string' ? parseObject(req.body) : req.body || {};
+    const convId = cleanId(body.conversationId);
+    const callId = String(body.callId || '').slice(0, 40);
+    const note = calls.callNote(String(body.event || ''), {
+      page: wakeelk.sanitizePage(body.page),
+      ringSeconds: body.ringSeconds,
+    });
+    if (!convId || !callId || !note) return res.status(400).json({ error: 'invalid_call_event' });
+    if (!widgetAuthorized(req, res, convId, 'call')) return;
+
+    const key = `${convId}|${callId}|${body.event}`;
+    if (callNotesSeen.has(key)) return res.json({ status: 'ok' });
+    if (!allowCallNote(convId)) return res.status(429).json({ error: 'too_many_calls' });
+    callNotesSeen.add(key);
+    console.log(`CALL conv ${convId}: ${body.event}`);
+    await cwPrivateNote(convId, note);
+    return res.json({ status: 'ok' });
+  } catch (err) {
+    console.error('call note error:', err.response?.data || err.message);
+    return res.status(502).json({ error: 'call_note_failed' });
+  }
+});
+
+// The phone (or e-mail) a visitor leaves when no one answered. The widget only confirms it after the
+// note is stored, so a failed write is shown to the visitor instead of losing the number.
+app.post('/widget/call-contact', async (req, res) => {
+  try {
+    const convId = cleanId(req.body?.conversationId);
+    const contact = calls.normalizeContact(req.body?.contact);
+    if (!convId) return res.status(400).json({ error: 'missing_conversation' });
+    if (!contact) return res.status(400).json({ error: 'invalid_contact' });
+    if (!widgetAuthorized(req, res, convId, 'call-contact')) return;
+    if (!allowCallContact(convId)) return res.status(429).json({ error: 'too_many_contacts' });
+    await cwPrivateNote(convId, calls.contactNote(contact));
+    console.log(`CALL conv ${convId}: contact left`);
+    return res.json({ status: 'ok', contact });
+  } catch (err) {
+    console.error('call contact error:', err.response?.data || err.message);
+    return res.status(502).json({ error: 'call_contact_failed' });
   }
 });
 

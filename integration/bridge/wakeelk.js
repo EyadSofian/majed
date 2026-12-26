@@ -386,11 +386,13 @@ function sanitizePage(raw) {
  * only when it changes, so it holds no timestamps or ids — the same page gives the same object.
  * Never put a token here: the model reads everything in metadata.
  */
-function buildMetadata({ welcomeShown, page } = {}) {
+function buildMetadata({ welcomeShown, page, conversationUrl } = {}) {
   const meta = {};
   if (welcomeShown) meta.welcomeShown = true;
   const p = sanitizePage(page);
   if (Object.keys(p).length) meta.page = p;
+  // Wakeelk's staff e-mail links here; it is kept from the model (ADR-130 §3).
+  if (/^https:\/\//.test(conversationUrl || '')) meta.conversationUrl = conversationUrl;
   return meta;
 }
 
