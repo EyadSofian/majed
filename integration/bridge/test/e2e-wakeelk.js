@@ -561,6 +561,32 @@ const customerText = (s) => String(s.body?.message?.text || '').split('\n\n').po
       g1 && g1.body.message.text === 'زائر أول' && JSON.stringify(g1.body.user.attributes) === '{"isEnrolled":false}', g1 && JSON.stringify(g1.body));
     check('guest second message: same attributes, no prefix', g2 && g2.body.message.text === 'زائر ثاني' && g2.body.user.attributes.isEnrolled === false);
     check('no welcome shown and no page → no metadata at all', g1 && !('metadata' in g1.body), g1 && JSON.stringify(g1.body.metadata));
+    console.log('W16 — browser calls: private notes, one per step; the number left after a missed call');
+    const notes = async () => (await snap()).cwMessages.filter((x) => x.convId === guestConv && x.body.private).map((x) => x.body.content);
+    const callPost = (body, opts) => axios.post(`${BRIDGE}/widget/call`, body, { validateStatus: () => true, ...opts });
+    const page = { title: 'دورة PMP', path: '/shop/pmp' };
+    const before = (await snap()).wkSends.length;
+    await callPost({ conversationId: guestConv, callId: 'c1', event: 'ringing', page });
+    await callPost({ conversationId: guestConv, callId: 'c1', event: 'answered', ringSeconds: 4 });
+    await callPost({ conversationId: guestConv, callId: 'c1', event: 'answered', ringSeconds: 4 });
+    let callNotes = await notes();
+    check('answered call: two private notes, a repeat adds none', callNotes.length === 2 && callNotes[0].includes('يتصل') && callNotes[0].includes('دورة PMP') && callNotes[1].includes('تم الرد'), JSON.stringify(callNotes));
+    // what navigator.sendBeacon sends when the page closes
+    const beacon = await callPost(JSON.stringify({ conversationId: guestConv, callId: 'c2', event: 'missed', ringSeconds: 60 }), { headers: { 'Content-Type': 'text/plain;charset=UTF-8' } });
+    callNotes = await notes();
+    check('missed call by beacon is recorded', beacon.status === 200 && callNotes.length === 3 && callNotes[2].includes('لم يرد أحد') && callNotes[2].includes('60 ثانية'), JSON.stringify(callNotes));
+    const badEvent = await callPost({ conversationId: guestConv, callId: 'c3', event: 'رسالة من عندي' });
+    check('the browser cannot write its own note text', badEvent.status === 400 && (await notes()).length === 3);
+    const badContact = await axios.post(`${BRIDGE}/widget/call-contact`, { conversationId: guestConv, contact: '123' }, { validateStatus: () => true });
+    check('a wrong number is refused with a code', badContact.status === 400 && badContact.data.error === 'invalid_contact');
+    const left = await axios.post(`${BRIDGE}/widget/call-contact`, { conversationId: guestConv, contact: '٠٥٠١٢٣٤٥٦٧' });
+    callNotes = await notes();
+    check('the number is a private note', left.data.contact === '0501234567' && callNotes.length === 4 && callNotes[3].includes('0501234567'), JSON.stringify(callNotes));
+    const transcript = (await axios.get(`${BRIDGE}/widget/messages?conversationId=${guestConv}`)).data;
+    check('call notes never reach the visitor', !JSON.stringify(transcript).includes('0501234567') && !JSON.stringify(transcript).includes('مكالمة من الموقع'));
+    check('call notes do not start an agent turn', (await snap()).wkSends.length === before);
+    for (let i = 0; i < 6; i++) await axios.post(`${BRIDGE}/widget/call-contact`, { conversationId: guestConv, contact: '0501234567' }, { validateStatus: () => true });
+    check('contact notes are limited per conversation', (await notes()).length === 8, String((await notes()).length));
   } catch (e) {
     fail++;
     console.error('FATAL test error:', e.response ? `${e.response.status} ${JSON.stringify(e.response.data)}` : e.stack || e.message);

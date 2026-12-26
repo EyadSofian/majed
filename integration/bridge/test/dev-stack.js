@@ -6,6 +6,10 @@
  *
  * The fake bot replies "رد البوت: <text>"; sending "اختيارات" returns choice
  * buttons (to verify label-vs-value behaviour in the bubble).
+ *
+ * Phone calls use a fake PBX, so they never ring the team: ?call=answer (picked up after 1.5 s),
+ * ?call=reject (no one answers after 1.5 s) or ?call=ring (keeps ringing). GET /notes on the mock
+ * port lists the private notes staff would see in Chatwoot.
  */
 
 const express = require('express');
@@ -16,6 +20,7 @@ const { spawn } = require('child_process');
 const MOCK_PORT = 4811;
 const BRIDGE_PORT = 4812;
 const PAGE_PORT = process.env.PORT || 4810;
+const FAKE_PBX = 'https://pbx.test';
 
 // ── tiny PNG generator (no deps) — wide/tall gradient images for crop testing ──
 function crc32(buf) {
@@ -72,6 +77,31 @@ const cwMessages = []; // { convId, id, body } — feeds the widget transcript/h
 // ── fake Chatwoot + fake Botpress Chat API ──
 const mock = express();
 mock.use(express.json());
+// ── fake Yeastar web trunk ──
+mock.use((_q, r, next) => { r.setHeader('Access-Control-Allow-Origin', '*'); next(); });
+mock.get('/notes', (_q, r) => r.json(cwMessages.filter((x) => x.body.private).map((x) => x.body.content)));
+// Runs in the test page: the widget only accepts an https PBX, so its SDK and getinfo are replaced here.
+function fakePbx(pbxUrl) {
+  navigator.mediaDevices.getUserMedia = async () => new MediaStream();
+  const realFetch = window.fetch;
+  window.fetch = (url, init) => String(url).startsWith(pbxUrl)
+    ? Promise.resolve(new Response(JSON.stringify({ errcode: 0, data: { register: {}, global: {} } })))
+    : realFetch(url, init);
+  const emitter = () => { const h = {}; return { on: (e, f) => { (h[e] = h[e] || []).push(f); }, emit: (e, d) => (h[e] || []).forEach((f) => f(d)) }; };
+  window.YSWebRTC = {
+    init: async () => {
+      const phone = Object.assign(emitter(), { sessions: new Map(), start() { setTimeout(() => phone.emit('registered'), 100); } });
+      phone.call = async () => {
+        const session = Object.assign(emitter(), { terminate() {}, mute() {}, unmute() {} });
+        phone.emit('newRTCSession', { session });
+        const mode = new URLSearchParams(location.search).get('call');
+        if (mode === 'answer') setTimeout(() => session.emit('accepted'), 1500);
+        if (mode === 'reject') setTimeout(() => session.emit('failed'), 1500);
+      };
+      return { phone, destroy() {} };
+    },
+  };
+}
 mock.get('/api/v1/accounts/2/inboxes', (_q, r) =>
   r.json({ payload: [{ id: 29, inbox_identifier: 'IDENT', channel_type: 'Channel::Api', name: 'Majed ai' }] }));
 mock.post('/api/v1/accounts/2/contacts', (_q, r) =>
@@ -167,10 +197,13 @@ const bridge = spawn(process.execPath, [path.join(__dirname, '..', 'index.js')],
     WELCOME_ENABLED: 'true',
     // fake by default, so «اتصل الآن» on the test page never rings the real team
     MAJED_CALL_CODE: process.env.MAJED_CALL_CODE || 'dev-call-code',
+    MAJED_CALL_PBX_URL: process.env.MAJED_CALL_PBX_URL || FAKE_PBX,
   },
   stdio: 'inherit',
 });
 process.on('exit', () => bridge.kill());
+// a plain kill skips 'exit', which would leave the bridge holding its port
+process.on('SIGTERM', () => process.exit(0));
 
 // ── test page ──
 const page = express();
@@ -196,6 +229,7 @@ page.get('/test.html', (q, r) => {
 <h3 style="font-family:sans-serif;padding:16px;margin:0">صفحة اختبار ويدجت ماجد (mock كامل)</h3>
 ${blocks}
 <script>
+  if (/[?&]call=/.test(location.search)) (${fakePbx})('${FAKE_PBX}');
   window.MajedConfig = {
     bridgeUrl: 'http://localhost:${BRIDGE_PORT}',
     userContextUrl: '${ctxUrl}',
