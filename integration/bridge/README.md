@@ -195,6 +195,23 @@ The `wk_*` attributes stay on the Chatwoot conversations and are ignored.
 
 ---
 
+## Browser phone call (`MAJED_CALL_*`)
+
+The widget (v5.0.0+) can call the team from the browser over the Yeastar web trunk. One tap on
+the call popup, the header button or the «اتصل بنا» button asks for the microphone and dials.
+The steps are the same as Yeastar's own `/webtrunk/calllink` page: load `ys-webrtc.umd.js` (only
+on tap), `getinfo`, register, call. If that fails, the call screen links to that page.
+
+- `MAJED_CALL_CODE` is required; without it no call UI is shown. Keep it out of this public repo.
+- The code still reaches every visitor's browser. Limit where it can ring on the PBX
+  (inbound route, business hours, concurrent calls), not by hiding the code.
+- The host site must be HTTPS and must not block the microphone (`Permissions-Policy`) or the PBX
+  domain (`Content-Security-Policy`: `script-src`, `connect-src` incl. `wss:`).
+- A full page load ends the call, so the browser asks before leaving during one.
+- Settings: see `MAJED_CALL_*` in `.env.example`. One page can opt out with `MajedConfig.call = false`.
+
+---
+
 ## Widget conversation tokens (`WIDGET_AUTH`)
 
 Without tokens, anyone who knows a Chatwoot conversation id can read its transcript,

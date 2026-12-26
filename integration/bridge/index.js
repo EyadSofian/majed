@@ -364,6 +364,18 @@ function buildWidgetServerConfig() {
   if (company) cfg.companyTeaser = company;
   const about = pageTeaser('MAJED_ABOUT_TEASER');
   if (about) cfg.aboutTeaser = about;
+  // browser phone call (Yeastar web trunk): the popup, the header button and the contact button.
+  // No MAJED_CALL_CODE → no call UI at all. The code reaches every visitor's browser (it is the id in
+  // the web-trunk link, not an API key), but this repo is public, so it lives in the environment only.
+  // MAJED_CALL_ENABLED=false hides everything; MAJED_CALL_POPUP=false keeps the in-chat buttons only.
+  const callCode = (process.env.MAJED_CALL_CODE || '').trim();
+  if (callCode && (process.env.MAJED_CALL_ENABLED || 'true').toLowerCase() !== 'false') {
+    cfg.call = {
+      pbx: (process.env.MAJED_CALL_PBX_URL || 'https://engosoft-pbx.ras.yeastar.com').trim().replace(/\/+$/, ''),
+      code: callCode,
+      popup: (process.env.MAJED_CALL_POPUP || 'true').toLowerCase() !== 'false',
+    };
+  }
   // voice input toggle — only advertise the mic button when a Deepgram key is set.
   if (config.deepgramApiKey) cfg.voice = true;
   return cfg;
@@ -376,6 +388,10 @@ app.get('/majed-avatar.png', (req, res) => {
   res.setHeader('Cache-Control', req.query.v ? 'public, max-age=31536000, immutable' : 'no-cache');
   if (AVATAR_SHA) res.setHeader('X-Majed-Avatar-Sha', AVATAR_SHA.slice(0, 16));
   res.sendFile(path.join(PUBLIC_DIR, 'majed-avatar.png'));
+});
+app.get('/majed-cutout.webp', (req, res) => {
+  res.setHeader('Cache-Control', req.query.v ? 'public, max-age=31536000, immutable' : 'no-cache');
+  res.sendFile(path.join(PUBLIC_DIR, 'majed-cutout.webp'));
 });
 app.get('/majed-widget.js', (_req, res) => {
   res.setHeader('Cache-Control', 'no-cache'); // always revalidate so a redeploy is picked up immediately

@@ -218,6 +218,7 @@ function check(name, cond, extra) {
       NOTIFY_WEBHOOK_URL: `${MOCK}/notify`,
       SUBSCRIBE_ADMIN_TOKEN: 'admin-token',
       SUBSCRIBE_STORE_FILE: subscribeStore,
+      MAJED_CALL_CODE: 'test-call-code',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -486,6 +487,9 @@ function check(name, cond, extra) {
     const wjs = await axios.get(`${BRIDGE}/majed-widget.js`);
     check('majed-widget.js served with no-cache (clients always revalidate)',
       wjs.status === 200 && wjs.headers['cache-control'] === 'no-cache');
+    const srvCfg = JSON.parse(String(wjs.data).split('\n')[0].replace(/^window\.MajedServerConfig=/, '').replace(/;$/, ''));
+    check('browser-call settings reach the widget (https PBX + code, popup on by default)',
+      !!srvCfg.call && /^https:\/\//.test(srvCfg.call.pbx) && srvCfg.call.code === 'test-call-code' && srvCfg.call.popup === true);
     const baked = String(wjs.data).match(/AVATAR_VERSION\s*=\s*'([0-9a-f]+)'/);
     check('AVATAR_VERSION baked into the widget matches the real image sha256',
       !!baked && avatarSha.startsWith(baked[1]), `baked=${baked && baked[1]} file=${avatarSha.slice(0, 16)}`);

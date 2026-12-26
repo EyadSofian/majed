@@ -165,6 +165,8 @@ const bridge = spawn(process.execPath, [path.join(__dirname, '..', 'index.js')],
     BOTPRESS_CHAT_WEBHOOK_ID: 'wh1',
     WIDGET_ORIGIN: '*',
     WELCOME_ENABLED: 'true',
+    // fake by default, so «اتصل الآن» on the test page never rings the real team
+    MAJED_CALL_CODE: process.env.MAJED_CALL_CODE || 'dev-call-code',
   },
   stdio: 'inherit',
 });
