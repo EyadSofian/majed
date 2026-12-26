@@ -212,6 +212,11 @@ on tap), `getinfo`, register, call. If that fails, the call screen links to that
   sends «اتصلت بالفريق من الموقع ولم يرد أحد.» The agent's prompt reacts to that exact sentence: it
   collects the contact details and hands off with `مكالمة: …`. Change both together. If an IVR or a
   queue picks up, the PBX reports the call as answered and this does not run.
+- While it rings, the customer can add a phone number (optional). The button text changes on every call
+  (`PH_TEXTS` in the widget: contact, offers, new courses). The number is saved at once through
+  `/widget/subscribe` as a private Chatwoot note with its purpose, and it is in the subscribers CSV. If no one
+  answers it is also added to the missed-call sentence. Set `PHONE_LEAD_WEBHOOK_URL` to post each number to n8n;
+  phone rows never go to `SUBSCRIBE_WEBHOOK_URL`, which expects an e-mail.
 - A full page load ends the call, so the browser asks before leaving during one.
 - Settings: see `MAJED_CALL_*` in `.env.example`. One page can opt out with `MajedConfig.call = false`.
 

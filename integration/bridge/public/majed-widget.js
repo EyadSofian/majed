@@ -58,7 +58,7 @@
   window.__majedWidgetLoaded = true;
 
   // bump on every release; AVATAR_VERSION = sha256[0:16] of public/majed-avatar.png
-  var WIDGET_VERSION = '5.1.0';
+  var WIDGET_VERSION = '5.2.0';
   var AVATAR_VERSION = 'a73382e0227f2703';
   var CUTOUT_VERSION = 'ac8b84cad14e5119'; // نفس الفكرة لـ public/majed-cutout.webp
   var ODOO_AVATAR_PATH = '/ai_user_context_webhook/static/src/img/majed-avatar.png';
@@ -701,6 +701,31 @@
     '@keyframes mjdRing{0%{transform:scale(1);opacity:.8}100%{transform:scale(1.3);opacity:0}}',
     '.mjd-call-mid>b{font-size:21px;line-height:1.6}',
     '.mjd-call-st{font-size:14px;line-height:1.9;color:#dbe7ff;margin-top:4px;max-width:290px}',
+    '/* optional call-back number, only while it rings */',
+    '.mjd-ph{display:none;width:100%;max-width:300px;margin-top:20px}',
+    '.mjd-call[data-st="ring"] .mjd-ph{display:block}',
+    '.mjd-ph form,.mjd-ph-ok{display:none}',
+    '.mjd-ph[data-v="form"] form{display:block}',
+    '.mjd-ph[data-v="ok"] .mjd-ph-ok{display:block}',
+    '.mjd-ph:not([data-v="btn"]) .mjd-ph-open{display:none}',
+    '.mjd-ph-open{display:inline-flex;align-items:center;justify-content:center;height:44px;padding:0 20px;border:1.5px solid rgba(255,255,255,.6);border-radius:10px;background:transparent;color:#fff;font-size:14px;font-weight:600;cursor:pointer}',
+    '.mjd-ph-open:hover{background:rgba(255,255,255,.14)}',
+    '.mjd-ph-open span{font-weight:400;color:#dbe7ff;margin-inline-start:6px}',
+    '.mjd-ph label{display:block;font-size:13px;line-height:1.7;color:#dbe7ff;margin-bottom:8px}',
+    '.mjd-ph-row{display:flex;gap:8px}',
+    '#mjd-root .mjd-ph-row input{flex:1;min-width:0;height:48px;padding:0 12px;border:0;border-radius:10px;background:#fff;color:#01174e;font-family:inherit;font-size:16px;direction:ltr;text-align:right}',
+    '.mjd-ph-row button{height:48px;padding:0 18px;border:0;border-radius:10px;background:#01174e;color:#fff;font-size:14px;font-weight:600;cursor:pointer}',
+    '.mjd-ph-row button:hover{background:#0a2a75}',
+    '.mjd-ph-row button:disabled{opacity:.6;cursor:default}',
+    '.mjd-ph-err{font-size:13px;line-height:1.7;color:#ffd9d9;margin-top:6px}',
+    '.mjd-ph-err:empty{display:none}',
+    '.mjd-ph-skip{height:44px;padding:0 12px;border:0;background:transparent;color:#dbe7ff;font-size:13px;cursor:pointer}',
+    '.mjd-ph-ok{font-size:14px;line-height:1.9;padding:10px 14px;border-radius:10px;background:rgba(255,255,255,.14)}',
+    '.mjd-ph-ok bdi{font-weight:600}',
+    '.mjd-ph-ok button{min-height:32px;padding:0 6px;border:0;background:transparent;color:#fff;font-size:13px;text-decoration:underline;cursor:pointer}',
+    '.mjd-call.mjd-ph-on .mjd-call-ava{width:112px;height:112px;margin-bottom:12px}',
+    '.mjd-call.mjd-ph-on .mjd-call-ava .mjd-fabpic{height:122px;border-radius:0 0 56px 56px}',
+    '.mjd-call.mjd-ph-on .mjd-call-ava .mjd-cut{width:124px;margin-left:-62px}',
     '.mjd-call-time{font-size:32px;line-height:1.4;font-weight:500;font-variant-numeric:tabular-nums;margin-top:8px;display:none}',
     '.mjd-call[data-st="live"] .mjd-call-time{display:block}',
     '.mjd-call-ctl{display:flex;justify-content:center;gap:32px;padding:16px 16px 40px}',
@@ -744,6 +769,7 @@
     '.mjd-hist-hd,.mjd-call-top{padding-top:calc(12px + env(safe-area-inset-top))}',
     '.mjd-menu{top:calc(60px + env(safe-area-inset-top))}',
     '#mjd-tz{width:calc(100vw - 44px)}',
+    '.mjd-call.mjd-ph-on .mjd-call-ava{display:none}', // الكيبورد مفتوح → المساحة للخانة
     '.mjd-tz-in{padding-inline:94px 12px}',
     '.mjd-tz-pic{width:90px;height:108px}',
     '.mjd-tz-pic .mjd-cut{width:102px;margin-left:-51px}',
@@ -854,6 +880,16 @@
           '<b>فريق إنجوسوفت</b>' +
           '<div class="mjd-call-st" id="mjd-call-st" role="status"></div>' +
           '<div class="mjd-call-time" id="mjd-call-time"></div>' +
+          '<div class="mjd-ph" id="mjd-ph" data-v="btn">' +
+            '<button type="button" class="mjd-ph-open" id="mjd-ph-open"></button>' +
+            '<form id="mjd-ph-form" novalidate>' +
+              '<label for="mjd-ph-in" id="mjd-ph-lb"></label>' +
+              '<div class="mjd-ph-row"><input id="mjd-ph-in" type="tel" inputmode="tel" autocomplete="tel" maxlength="24" placeholder="رقم الجوال" aria-describedby="mjd-ph-err"/><button type="submit" id="mjd-ph-save">حفظ</button></div>' +
+              '<div class="mjd-ph-err" id="mjd-ph-err" role="alert"></div>' +
+              '<button type="button" class="mjd-ph-skip" id="mjd-ph-skip">بدون رقم</button>' +
+            '</form>' +
+            '<div class="mjd-ph-ok" role="status">تم حفظ رقمك <bdi dir="ltr" id="mjd-ph-num"></bdi><button type="button" id="mjd-ph-edit">تعديل</button></div>' +
+          '</div>' +
         '</div>' +
         '<div class="mjd-call-ctl">' +
           '<button type="button" id="mjd-call-mute" aria-pressed="false"></button>' +
@@ -2296,6 +2332,7 @@
     if (!forced && panel.classList.contains('mjd-open') && live && showSubscribeCard('exit')) return;
     removeSubscribeCard();
     closeMenu();
+    if (missTimer && callPhone) sendMissed(true); // ساب رقمه وقفل → الرقم يوصل من غير ما نفتح الشات
     clearTimeout(missTimer); missTimer = 0; // العميل قفل بنفسه → منفتحش الشات عليه
     if (!callBusy()) hideCallScreen(); // مكالمة خلصت → المرة الجاية يفتح على الشات
     panel.classList.remove('mjd-open');
@@ -2379,16 +2416,63 @@
   function missedCallText() {
     return pageLang() === 'en' ? 'I called the team from the website and no one answered.' : 'اتصلت بالفريق من الموقع ولم يرد أحد.';
   }
+  // رقم اختياري يسيبه العميل والمكالمة بترن. بيتحفظ عند الفريق فورًا (note في Chatwoot)،
+  // ولو محدش رد بيتبعت لماجد كمان. الجملة بتتغيّر كل مكالمة: [المصدر، الزرار، عنوان الخانة]
+  var PH_TEXTS = [
+    ['call_contact', 'أضف رقمك للتواصل', 'نتواصل معك على هذا الرقم'],
+    ['call_offers', 'أضف رقمك لأحدث العروض', 'نرسل لك أحدث العروض على هذا الرقم'],
+    ['call_contact', 'اترك رقمك وسنتواصل معك', 'اكتب رقمك ليتواصل معك فريقنا'],
+    ['call_courses', 'أضف رقمك للدورات الجديدة', 'نخبرك بالدورات الجديدة على هذا الرقم']
+  ];
+  var phText = PH_TEXTS[0];
+  function nextPhoneText() {
+    var n = 0;
+    try { n = parseInt(localStorage.getItem('mjd_ph_n'), 10) || 0; localStorage.setItem('mjd_ph_n', String(n + 1)); } catch (e) {}
+    phText = PH_TEXTS[n % PH_TEXTS.length];
+    document.getElementById('mjd-ph-open').innerHTML = phText[1] + '<span>(اختياري)</span>';
+    document.getElementById('mjd-ph-lb').textContent = phText[2];
+  }
+  function savePhone(v) {
+    return startSession().then(function () {
+      if (!convId) throw new Error('no_session');
+      return fetch(BRIDGE + '/widget/subscribe', {
+        method: 'POST', headers: authHeaders(convId, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ phone: v, name: userData.name || '', conversationId: convId, source: phText[0], userData: userData })
+      });
+    }).then(function (r) { if (!r.ok) throw new Error('bad_status'); });
+  }
+  var callPhone = '';
+  var phEl = document.getElementById('mjd-ph'), phIn = document.getElementById('mjd-ph-in'), phErr = document.getElementById('mjd-ph-err');
+  function cleanPhone(v) {
+    v = String(v || '').replace(/[٠-٩]/g, function (d) { return d.charCodeAt(0) - 0x660; })
+      .replace(/[۰-۹]/g, function (d) { return d.charCodeAt(0) - 0x6f0; }).replace(/[\s().\-\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+    return /^\+?\d{8,15}$/.test(v) ? v : '';
+  }
+  function setPhoneView(v) {
+    phEl.setAttribute('data-v', v);
+    callEl.classList.toggle('mjd-ph-on', v === 'form');
+    phErr.textContent = '';
+    if (v === 'ok') document.getElementById('mjd-ph-num').textContent = callPhone;
+    if (v === 'form') { phIn.value = callPhone; phIn.focus(); }
+  }
+  function sendMissed(quiet) {
+    var t = missedCallText();
+    if (!callPhone) { openPanelAndSend(t); return; }
+    t += pageLang() === 'en' ? ' My number: ' : ' رقمي: ';
+    var shown = t + '\u2066' + callPhone + '\u2069'; t += callPhone;
+    if (quiet) startSession().then(function () { sendMessage(t, shown); });
+    else openPanelAndSend(t, shown);
+  }
   function missedCall() {
     if (!callBusy()) return;
-    finishCall('لم يرد أحد الآن. ماجد سيأخذ بياناتك ليعاود الفريق الاتصال بك.');
+    finishCall(callPhone ? 'لم يرد أحد الآن. ماجد سيكمل معك ليتصل بك الفريق على رقمك.' : 'لم يرد أحد الآن. ماجد سيأخذ بياناتك ليعاود الفريق الاتصال بك.');
     missTimer = setTimeout(missedToChat, 2600);
   }
   function missedToChat() {
     clearTimeout(missTimer); missTimer = 0;
     hideCallScreen();
     subAfterReplyShown = true; // كارت الاشتراك مايقاطعش ماجد وهو بياخد البيانات
-    openPanelAndSend(missedCallText());
+    sendMissed();
   }
   function loadCallSdk() {
     if (window.YSWebRTC) return Promise.resolve();
@@ -2477,6 +2561,8 @@
     var alive = function () { return seq === callSeq; };
     callEl.classList.remove('mjd-bad');
     setCallMuted(false);
+    nextPhoneText();
+    setPhoneView(callPhone ? 'ok' : 'btn');
     setCallState('prep', 'اسمح باستخدام الميكروفون لبدء المكالمة');
     document.getElementById('mjd-call-end').focus();
     var p = callAudio.play(); // يفتح الصوت من نفس الضغطة (Safari)
@@ -2509,7 +2595,7 @@
       console.warn('[Majed] call failed:', x);
       if (/NotAllowed|Permission/i.test(x)) finishCall('نحتاج إذن الميكروفون لنسمعك. اسمح به من إعدادات المتصفح ثم أعد المحاولة.', true);
       else if (/NotFound/i.test(x)) finishCall('لا يوجد ميكروفون متصل بهذا الجهاز.');
-      else if (/busy/.test(x)) missedCall();
+      else if (/busy/.test(x) || (callPhone && callState === 'ring')) missedCall();
       else finishCall('تعذّر الاتصال. أعد المحاولة أو جرّب صفحة الاتصال.', true);
     });
   }
@@ -2528,6 +2614,24 @@
     document.getElementById('mjd-call-end').addEventListener('click', function () {
       if (callState === 'ring' && Date.now() - callRingAt >= CALL_GAVE_UP_MS) missedCall();
       else finishCall('انتهت المكالمة.');
+    });
+    document.getElementById('mjd-ph-open').addEventListener('click', function () { setPhoneView('form'); });
+    document.getElementById('mjd-ph-edit').addEventListener('click', function () { setPhoneView('form'); });
+    document.getElementById('mjd-ph-skip').addEventListener('click', function () { callPhone = ''; setPhoneView('btn'); });
+    document.getElementById('mjd-ph-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var v = cleanPhone(phIn.value);
+      if (!v) { phErr.textContent = 'اكتب رقمًا صحيحًا، مثل 0501234567'; phIn.focus(); return; }
+      var btn = document.getElementById('mjd-ph-save');
+      if (v === callPhone) { setPhoneView('ok'); return; }
+      phErr.textContent = '';
+      btn.disabled = true;
+      savePhone(v).then(function () {
+        callPhone = v;
+        phIn.blur();
+        setPhoneView('ok');
+      }).catch(function () { phErr.textContent = 'تعذّر حفظ الرقم. حاول مرة أخرى.'; })
+        .then(function () { btn.disabled = false; });
     });
     document.getElementById('mjd-call-chat').addEventListener('click', callToChat);
     document.getElementById('mjd-call-back').addEventListener('click', callToChat);

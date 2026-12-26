@@ -394,6 +394,7 @@ When user responds after sales pitch:
 - الألوان والخط من engosoft.com بس (أزرق `#1b57d6`، كحلي `#01174e`، ثلجي `#f3faff`، Noto Kufi Arabic). الأحمر لإنهاء المكالمة والتسجيل والأخطاء فقط.
 - `public/majed-cutout.webp` = ماجد بخلفية شفافة، متقصوص من `majed-avatar.png`. لو الأفاتار اتغيّر لازم يتقص من جديد ويتحدّث `CUTOUT_VERSION`.
 - مكالمة محدش رد عليها (من v5.1.0): الشات بيفتح ويبعت «اتصلت بالفريق من الموقع ولم يرد أحد.»، والبرومبت بياخد البيانات ويحوّل بـ `مكالمة: …` → تيم 2 + تنبيه n8n بـ `category: callback`. الجملة دي مربوطة بالبرومبت، متتغيّرش لوحدها.
+- رقم اختياري والمكالمة بترن (من v5.2.0): الجملة بتتغيّر كل مكالمة (`PH_TEXTS`)، والرقم بينزل private note في Chatwoot فورًا، ولو محدش رد بيتضاف لرسالة المكالمة الفايتة «رقمي: …». `PHONE_LEAD_WEBHOOK_URL` اختياري لإرسال الأرقام لـ n8n.
 - التحكم من Railway: `MAJED_CALL_ENABLED` / `MAJED_CALL_POPUP` / `MAJED_CALL_PBX_URL` / `MAJED_CALL_CODE` (التفاصيل في `integration/bridge/README.md`).
 
 ### 🎓 البوب-أبات العامة (من v4.14.0 — ديسمبر 2026)

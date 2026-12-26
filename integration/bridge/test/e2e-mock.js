@@ -538,6 +538,13 @@ function check(name, cond, extra) {
       st.cwMessages.some((m) => m.body.private === true && String(m.body.content || '').includes('lead@example.com')));
     const csv = await axios.get(`${BRIDGE}/admin/subscribers.csv?token=admin-token`);
     check('subscriber CSV protected export works', csv.data.includes('lead@example.com') && csv.data.includes('after_reply'));
+    const ph = await axios.post(`${BRIDGE}/widget/subscribe`, { conversationId: '9001', phone: '+966 50 123 4567', source: 'call_offers' });
+    st = (await axios.get(`${MOCK}/__state`)).data;
+    check('phone from the call screen → private note with its purpose', ph.data.status === 'ok' &&
+      st.cwMessages.some((m) => m.body.private === true && /\+966501234567[\s\S]*أحدث العروض/.test(String(m.body.content || ''))));
+    let badPhone = 0;
+    try { await axios.post(`${BRIDGE}/widget/subscribe`, { conversationId: '9001', phone: '123' }); } catch (e) { badPhone = e.response?.status; }
+    check('invalid phone is rejected', badPhone === 400);
     let blocked = false;
     try { await axios.get(`${BRIDGE}/admin/subscribers.csv`); } catch (e) { blocked = e.response?.status === 404; }
     check('subscriber CSV without token is hidden', blocked);

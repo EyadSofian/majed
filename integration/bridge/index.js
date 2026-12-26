@@ -138,6 +138,7 @@ const config = {
   subscribeEnabled: (process.env.SUBSCRIBE_ENABLED || 'true').toLowerCase() !== 'false',
   subscribeStoreFile: process.env.SUBSCRIBE_STORE_FILE || path.join(__dirname, 'data', 'subscribers.jsonl'),
   subscribeWebhookUrl: process.env.SUBSCRIBE_WEBHOOK_URL || '',
+  phoneLeadWebhookUrl: process.env.PHONE_LEAD_WEBHOOK_URL || '',
   subscribeAdminToken: process.env.SUBSCRIBE_ADMIN_TOKEN || '',
 
   // Voice input («تسجيل صوتي»): the widget records audio, the bridge sends it to
@@ -627,6 +628,12 @@ function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i.test(String(email || '').trim());
 }
 
+// «أضف رقمك» on the call screen. Same rule as cleanPhone() in the widget.
+function cleanPhone(phone) {
+  const p = String(phone || '').replace(/[\s().-]/g, '');
+  return /^\+?\d{8,15}$/.test(p) ? p : '';
+}
+
 function subscriberStoreReady() {
   const dir = path.dirname(config.subscribeStoreFile);
   fs.mkdirSync(dir, { recursive: true });
@@ -636,6 +643,7 @@ function normalizeSubscriber(row) {
   const email = String(row.email || '').trim().toLowerCase();
   return {
     email,
+    phone: cleanPhone(row.phone),
     name: String(row.name || '').trim(),
     source: String(row.source || 'widget').trim(),
     conversationId: cleanId(row.conversationId),
@@ -653,7 +661,7 @@ function readSubscribers() {
     for (const line of lines) {
       try {
         const row = normalizeSubscriber(JSON.parse(line));
-        if (row.email) latest.set(row.email, row);
+        if (row.email || row.phone) latest.set(row.email || row.phone, row);
       } catch (_) {}
     }
     return [...latest.values()].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
@@ -671,9 +679,11 @@ function saveSubscriber(row) {
 }
 
 async function forwardSubscriber(row) {
-  if (!config.subscribeWebhookUrl) return;
+  // Phone rows have no email, so they never go to the e-mail list's workflow.
+  const url = row.email ? config.subscribeWebhookUrl : config.phoneLeadWebhookUrl;
+  if (!url) return;
   try {
-    await axios.post(config.subscribeWebhookUrl, row, { timeout: 10000 });
+    await axios.post(url, row, { timeout: 10000 });
   } catch (e) {
     console.warn('subscriber webhook failed:', e.response?.status || e.message);
   }
@@ -694,7 +704,7 @@ function csvCell(value) {
 }
 
 function subscribersCsv(rows) {
-  const head = ['email', 'name', 'source', 'conversationId', 'createdAt'];
+  const head = ['email', 'phone', 'name', 'source', 'conversationId', 'createdAt'];
   return [head.join(',')]
     .concat(rows.map((r) => head.map((k) => csvCell(r[k])).join(',')))
     .join('\n');
@@ -710,6 +720,7 @@ function subscribersHtml(rows, token) {
   const trs = rows.map((r) => `
     <tr>
       <td>${escHtml(r.email)}</td>
+      <td dir="ltr">${escHtml(r.phone)}</td>
       <td>${escHtml(r.name || 'زائر')}</td>
       <td>${escHtml(r.source)}</td>
       <td>${escHtml(r.conversationId)}</td>
@@ -738,7 +749,7 @@ function subscribersHtml(rows, token) {
   <main>
     <h1>مشتركو تحديثات ماجد</h1>
     <p>${rows.length} مشترك. للتصدير افتح <a href="./subscribers.csv?token=${encodeURIComponent(token || '')}">CSV</a>.</p>
-    ${rows.length ? `<table><thead><tr><th>الإيميل</th><th>الاسم</th><th>المصدر</th><th>المحادثة</th><th>وقت الاشتراك</th></tr></thead><tbody>${trs}</tbody></table>` : '<div class="empty">لا توجد اشتراكات بعد.</div>'}
+    ${rows.length ? `<table><thead><tr><th>الإيميل</th><th>الجوال</th><th>الاسم</th><th>المصدر</th><th>المحادثة</th><th>وقت الاشتراك</th></tr></thead><tbody>${trs}</tbody></table>` : '<div class="empty">لا توجد اشتراكات بعد.</div>'}
   </main>
 </body>
 </html>`;
@@ -2155,16 +2166,21 @@ app.get('/debug/config', (_req, res) => {
 
 // Soft newsletter opt-in from the widget. This is intentionally not tied to the
 // chat flow: failure to subscribe never blocks the conversation.
+// What the customer was told the number is for (the widget rotates these texts).
+const PHONE_PURPOSE = { call_contact: 'التواصل', call_offers: 'أحدث العروض', call_courses: 'الدورات الجديدة' };
 app.post('/widget/subscribe', async (req, res) => {
   try {
-    if (!config.subscribeEnabled) return res.status(404).json({ error: 'subscribe_disabled' });
-    const email = String(req.body?.email || '').trim().toLowerCase();
-    if (!isValidEmail(email)) return res.status(400).json({ error: 'invalid_email' });
+    const phone = req.body?.phone ? cleanPhone(req.body.phone) : '';
+    if (req.body?.phone && !phone) return res.status(400).json({ error: 'invalid_phone' });
+    if (!phone && !config.subscribeEnabled) return res.status(404).json({ error: 'subscribe_disabled' });
+    const email = phone ? '' : String(req.body?.email || '').trim().toLowerCase();
+    if (!phone && !isValidEmail(email)) return res.status(400).json({ error: 'invalid_email' });
 
     if (req.body?.conversationId && !widgetAuthorized(req, res, req.body.conversationId, 'subscribe')) return;
     const userData = req.body?.userData || {};
     const row = saveSubscriber({
       email,
+      phone,
       name: req.body?.name || userData.name || userData.fullName || '',
       source: req.body?.source || 'widget',
       conversationId: req.body?.conversationId,
@@ -2174,7 +2190,9 @@ app.post('/widget/subscribe', async (req, res) => {
 
     if (row.conversationId) {
       cwSendMessage(row.conversationId, {
-        content: `📬 اشترك العميل في تحديثات ماجد\nالإيميل: ${row.email}\nالمصدر: ${row.source}`,
+        content: row.phone
+          ? `📞 العميل ترك رقمه أثناء الاتصال من الموقع\nالجوال: ${row.phone}\nالغرض: ${PHONE_PURPOSE[row.source] || row.source}`
+          : `📬 اشترك العميل في تحديثات ماجد\nالإيميل: ${row.email}\nالمصدر: ${row.source}`,
         messageType: 'outgoing',
         isPrivate: true,
       }).catch((e) => console.warn('subscriber private note failed:', e.response?.status || e.message));
