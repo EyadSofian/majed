@@ -171,6 +171,7 @@ const config = {
   timeoutWebhookUrl: (process.env.MAJED_TIMEOUT_WEBHOOK_URL || '').trim(),
   // Complaint handoffs also go to these mailboxes through the n8n notification (`to`).
   complaintNotifyEmails: splitList(process.env.COMPLAINT_NOTIFY_EMAILS),
+  callbackNotifyEmails: splitList(process.env.CALLBACK_NOTIFY_EMAILS),
 
   // Widget conversation tokens (see widget-auth.js). off | warn | enforce; default off.
   widgetAuthMode: widgetAuth.normalizeMode(process.env.WIDGET_AUTH),
@@ -1107,7 +1108,7 @@ async function bpSendText(mapping, text) {
 const HANDOFF_RE = /\[\[\s*HANDOFF(?::(\d+))?\s*\]\]/i;
 const HANDOFF_SUMMARY_RE = /\[\[\s*HANDOFF(?::\d+)?\s*\]\][ \t]*(?:ملخص|summary)[ \t]*:[ \t]*([^\n]*)/i;
 
-// `category` (complaint | sales) comes from the Wakeelk agent's handoff reason; Botpress handoffs
+// `category` (complaint | sales | callback) comes from the Wakeelk agent's handoff reason; Botpress handoffs
 // leave it out, so their notification is unchanged.
 async function performHandoff(cwConvId, teamId, { summary, category } = {}) {
   await cwSetStatus(cwConvId, 'open');
@@ -1121,8 +1122,9 @@ async function performHandoff(cwConvId, teamId, { summary, category } = {}) {
   }
   const routing = {};
   if (category) routing.category = category;
-  // n8n emails complaints to these mailboxes as well as the usual staff alert.
+  // n8n emails complaints and missed calls to these mailboxes as well as the usual staff alert.
   if (category === 'complaint' && config.complaintNotifyEmails.length) routing.to = config.complaintNotifyEmails;
+  if (category === 'callback' && config.callbackNotifyEmails.length) routing.to = config.callbackNotifyEmails;
   notify(config, 'handoff', {
     convId: cwConvId,
     convUrl: convUrl(cwConvId),
@@ -1980,7 +1982,7 @@ async function wkOnEvent(cwConvId, st, turn, ev) {
   // message.delta, typing (activity), turn.completed: nothing to show
 }
 
-// The agent's handoff tool reason is `شكوى: …` or `مبيعات: …`; its summary (ADR-107 §3) goes to
+// The agent's handoff tool reason is `شكوى: …`, `مبيعات: …` or `مكالمة: …`; its summary (ADR-107 §3) goes to
 // the private note and the n8n alert.
 async function wkHandoff(cwConvId, data) {
   const { category, summary } = wakeelk.handoffDetails(data);

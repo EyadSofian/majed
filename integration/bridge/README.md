@@ -118,6 +118,7 @@ It is **off by default** (`BRAIN=botpress`).
    | `WAKEELK_TIMEOUT_MINUTES` | `3` | Idle follow-up delay after the bot's last reply (`0` = off) |
    | `MAJED_TIMEOUT_WEBHOOK_URL` | empty | n8n webhook for the idle follow-up lead, e.g. `https://n8n.example.com/webhook/...`. It is unauthenticated, so treat the URL as a secret (Railway only). Empty = the nudge is still sent, no lead is posted (logged once at boot) |
    | `COMPLAINT_NOTIFY_EMAILS` | empty | Comma list sent as `to` in the n8n handoff alert for complaints |
+   | `CALLBACK_NOTIFY_EMAILS` | empty | Same, for missed browser calls (`category: "callback"`) |
 
 3. Redeploy. `GET /` shows `"brain": "wakeelk"` and `"wakeelk": "bridge-api"`;
    `GET /debug/config` shows `wakeelk.apiUrl` / `wakeelk.bridgeKey` as booleans.
@@ -166,8 +167,8 @@ The `wk_*` attributes stay on the Chatwoot conversations and are ignored.
   `card` / `carousel` (`url` actions become link buttons, `postback` / `say` become
   buttons that send their value); images and files. Any other `[[…]]` tag is removed
   before a customer sees the text.
-- **Handoff.** The agent's handoff tool gives a reason `شكوى: <…>` or
-  `مبيعات: <…>` and (ADR-107) a model-written `summary`. The bridge runs the usual
+- **Handoff.** The agent's handoff tool gives a reason `شكوى: <…>`,
+  `مبيعات: <…>` or `مكالمة: <…>` (missed browser call → `category: "callback"`) and (ADR-107) a model-written `summary`. The bridge runs the usual
   handoff (status open, team `WAKEELK_HANDOFF_TEAM_ID`, 3-hour auto-return, private
   summary note, n8n `handoff` alert). The note and the alert use the agent's
   `summary`; when it is empty they use the reason without its `شكوى:` / `مبيعات:`
@@ -207,6 +208,10 @@ on tap), `getinfo`, register, call. If that fails, the call screen links to that
   (inbound route, business hours, concurrent calls), not by hiding the code.
 - The host site must be HTTPS and must not block the microphone (`Permissions-Policy`) or the PBX
   domain (`Content-Security-Policy`: `script-src`, `connect-src` incl. `wss:`).
+- No answer (60 s, busy, rejected, or the customer hangs up after 15 s of ringing): the chat opens and
+  sends «اتصلت بالفريق من الموقع ولم يرد أحد.» The agent's prompt reacts to that exact sentence: it
+  collects the contact details and hands off with `مكالمة: …`. Change both together. If an IVR or a
+  queue picks up, the PBX reports the call as answered and this does not run.
 - A full page load ends the call, so the browser asks before leaving during one.
 - Settings: see `MAJED_CALL_*` in `.env.example`. One page can opt out with `MajedConfig.call = false`.
 

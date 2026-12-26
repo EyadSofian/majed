@@ -221,11 +221,12 @@ function messageText(message) {
 
 // ── Handoff ─────────────────────────────────────────────────────────
 
-const HANDOFF_PREFIX_RE = /^\s*(شكوى|شكوي|complaint|مبيعات|sales)\s*[:：]\s*([\s\S]*)$/i;
+const HANDOFF_PREFIX_RE = /^\s*(شكوى|شكوي|complaint|مبيعات|sales|مكالمة|مكالمه|callback)\s*[:：]\s*([\s\S]*)$/i;
 
 /**
- * The agent's handoff tool reason is shaped `شكوى: <summary>` or `مبيعات: <summary>`.
- * Returns { category: 'complaint' | 'sales' | '', summary } (summary = text after the prefix,
+ * The agent's handoff tool reason is shaped `شكوى: <summary>`, `مبيعات: <summary>` or
+ * `مكالمة: <summary>` (the customer called from the site and no one answered).
+ * Returns { category: 'complaint' | 'sales' | 'callback' | '', summary } (summary = text after the prefix,
  * or the whole reason when there is no known prefix).
  */
 function parseHandoffReason(reason) {
@@ -233,7 +234,8 @@ function parseHandoffReason(reason) {
   const m = text.match(HANDOFF_PREFIX_RE);
   if (!m) return { category: '', summary: text };
   const word = m[1].toLowerCase();
-  const category = word === 'مبيعات' || word === 'sales' ? 'sales' : 'complaint';
+  const category = word === 'مبيعات' || word === 'sales' ? 'sales'
+    : /^(مكالم|callback)/.test(word) ? 'callback' : 'complaint';
   return { category, summary: m[2].trim() };
 }
 

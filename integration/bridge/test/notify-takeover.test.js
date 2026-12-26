@@ -46,6 +46,8 @@ assert.ok(handoff.text.includes('العميل لم يصله رابط إعادة 
 
 const complaint = compose('handoff', { reason: 'تحويل لتيم 2', category: 'complaint', summary: 'شكوى: الشهادة لم تصل' });
 assert.ok(complaint.text.includes('النوع: شكوى'));
+const callback = compose('handoff', { reason: 'تحويل لتيم 2', category: 'callback', summary: 'أحمد، 0500000000' });
+assert.ok(callback.subject.includes('محدش رد') && callback.text.includes('0500000000'), 'missed calls get their own subject');
 const sales = compose('handoff', { reason: 'تحويل لتيم 2', category: 'sales' });
 assert.ok(sales.text.includes('النوع: مبيعات'));
 assert.ok(!handoff.text.includes('النوع'), 'Botpress handoffs (no category) are unchanged');

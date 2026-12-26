@@ -58,7 +58,7 @@
   window.__majedWidgetLoaded = true;
 
   // bump on every release; AVATAR_VERSION = sha256[0:16] of public/majed-avatar.png
-  var WIDGET_VERSION = '5.0.1';
+  var WIDGET_VERSION = '5.1.0';
   var AVATAR_VERSION = 'a73382e0227f2703';
   var CUTOUT_VERSION = 'ac8b84cad14e5119'; // نفس الفكرة لـ public/majed-cutout.webp
   var ODOO_AVATAR_PATH = '/ai_user_context_webhook/static/src/img/majed-avatar.png';
@@ -470,14 +470,14 @@
     '#mjd-root.mjd-oncall #mjd-fab .mjd-fabcall{display:flex}',
     '#mjd-root.mjd-oncall #mjd-fab .mjd-dot{display:none}',
     '/* popup: solid brand card, Majed standing beside the text */',
-    '#mjd-tz{position:absolute;bottom:88px;left:0;width:min(372px,calc(100vw - 32px));cursor:pointer;display:none;background:var(--hero);color:#fff;border-radius:18px;border:2px solid #fff;box-shadow:0 20px 52px rgba(1,23,78,.4)}',
+    '#mjd-tz{position:absolute;bottom:88px;left:0;width:min(352px,calc(100vw - 32px));cursor:pointer;display:none;background:var(--hero);color:#fff;border-radius:18px;border:2px solid #fff;box-shadow:0 20px 52px rgba(1,23,78,.4)}',
     '#mjd-root[data-side="right"] #mjd-tz{left:auto;right:0}',
     '#mjd-tz.mjd-on{display:block;animation:mjdUp .28s var(--ease) both}',
     '@keyframes mjdUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}',
-    '.mjd-tz-in{position:relative;min-height:148px;padding:18px 18px 18px 16px;padding-inline:132px 18px;transition:opacity .2s ease}',
+    '.mjd-tz-in{position:relative;min-height:120px;padding:16px;padding-inline:108px 16px;transition:opacity .2s ease}',
     '#mjd-tz.mjd-swap .mjd-tz-in{opacity:0}',
-    '.mjd-tz-pic{position:absolute;bottom:0;inset-inline-start:0;width:132px;height:164px;overflow:hidden;border-end-start-radius:16px}',
-    '.mjd-tz-pic .mjd-cut{position:absolute;top:0;left:50%;width:158px;height:auto;margin-left:-79px}',
+    '.mjd-tz-pic{position:absolute;bottom:0;inset-inline-start:0;width:104px;height:122px;overflow:hidden;border-end-start-radius:16px}',
+    '.mjd-tz-pic .mjd-cut{position:absolute;top:0;left:50%;width:116px;height:auto;margin-left:-58px}',
     '.mjd-tz-tt{display:block;font-size:17px;line-height:1.65;font-weight:700;color:#fff;padding-inline-end:20px}',
     '.mjd-tz-tx{display:block;font-size:13px;line-height:1.8;color:#e3edff;margin-top:4px;text-wrap:balance}',
     '#mjd-tz .mjd-tz-tt b,#mjd-tz .mjd-tz-tx b{font-weight:700;color:#fff}',
@@ -496,10 +496,10 @@
     '#mjd-root[data-side="right"] #mjd-panel{left:auto;right:0}',
     '#mjd-panel.mjd-open{display:flex;animation:mjdUp .24s var(--ease) both}',
     '/* header: brand blue with Majed standing in it; shrinks once the chat starts */',
-    '.mjd-hd{position:relative;display:flex;align-items:flex-start;height:104px;padding:14px 12px 0;padding-inline-start:128px;background:var(--hero);color:#fff;flex-shrink:0;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}',
-    '.mjd-hdpic{position:absolute;bottom:0;inset-inline-start:12px;width:108px;height:98px;overflow:hidden}',
-    '.mjd-hdpic .mjd-cut{position:absolute;top:0;left:0;width:108px;height:auto}',
-    '.mjd-nm{min-width:0;align-self:center;padding-bottom:12px}',
+    '.mjd-hd{position:relative;display:flex;align-items:flex-start;height:96px;padding:12px 12px 0;padding-inline-start:108px;background:var(--hero);color:#fff;flex-shrink:0;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}',
+    '.mjd-hdpic{position:absolute;bottom:0;inset-inline-start:12px;width:86px;height:84px;overflow:hidden}',
+    '.mjd-hdpic .mjd-cut{position:absolute;top:0;left:0;width:86px;height:auto}',
+    '.mjd-nm{min-width:0;align-self:center;padding-bottom:10px}',
     '.mjd-nm b{display:block;font-size:21px;line-height:1.6;white-space:nowrap}',
     '.mjd-nm>span{display:block;font-size:12px;line-height:1.7;color:#dbe7ff;white-space:nowrap}',
     '.mjd-nm>span.mjd-on-now::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#5fe38a;margin-inline-end:6px}',
@@ -514,9 +514,9 @@
     '.mjd-hcall svg{width:19px;height:19px}',
     '.mjd-hcall span:empty{display:none}',
     '#mjd-panel.mjd-live .mjd-hcall,#mjd-root.mjd-oncall .mjd-hcall{display:flex}',
-    '#mjd-panel.mjd-live .mjd-hd{height:68px;padding-inline-start:92px}',
-    '#mjd-panel.mjd-live .mjd-hdpic{width:72px;height:64px}',
-    '#mjd-panel.mjd-live .mjd-hdpic .mjd-cut{width:72px}',
+    '#mjd-panel.mjd-live .mjd-hd{height:64px;padding-inline-start:80px}',
+    '#mjd-panel.mjd-live .mjd-hdpic{width:60px;height:56px}',
+    '#mjd-panel.mjd-live .mjd-hdpic .mjd-cut{width:60px}',
     '#mjd-panel.mjd-live .mjd-nm b{font-size:17px}',
     '#mjd-panel.mjd-live .mjd-nm .mjd-role{display:none}',
     '/* overflow menu */',
@@ -739,14 +739,14 @@
     '@media (max-width:480px){',
     '#mjd-root #mjd-panel{position:fixed;top:var(--mjd-vt,0);bottom:auto;left:0;right:0;width:100%;max-width:none;height:var(--mjd-vh,100dvh);max-height:none;border-radius:0}',
     '#mjd-root.mjd-opened #mjd-fab{display:none}',
-    '#mjd-panel .mjd-hd{cursor:default;touch-action:auto;box-sizing:content-box;height:90px;padding-top:calc(14px + env(safe-area-inset-top))}',
-    '#mjd-panel.mjd-live .mjd-hd{height:54px}',
+    '#mjd-panel .mjd-hd{cursor:default;touch-action:auto;box-sizing:content-box;height:84px;padding-top:calc(12px + env(safe-area-inset-top))}',
+    '#mjd-panel.mjd-live .mjd-hd{height:52px}',
     '.mjd-hist-hd,.mjd-call-top{padding-top:calc(12px + env(safe-area-inset-top))}',
     '.mjd-menu{top:calc(60px + env(safe-area-inset-top))}',
     '#mjd-tz{width:calc(100vw - 44px)}',
-    '.mjd-tz-in{padding-inline:112px 12px}',
-    '.mjd-tz-pic{width:112px;height:146px}',
-    '.mjd-tz-pic .mjd-cut{width:138px;margin-left:-69px}',
+    '.mjd-tz-in{padding-inline:94px 12px}',
+    '.mjd-tz-pic{width:90px;height:108px}',
+    '.mjd-tz-pic .mjd-cut{width:102px;margin-left:-51px}',
     '.mjd-tz-tt{font-size:15px;padding-inline-end:12px}',
     '.mjd-tz-tx{font-size:12px}',
     '#mjd-tz .mjd-callnow{font-size:14px}',
@@ -2296,6 +2296,7 @@
     if (!forced && panel.classList.contains('mjd-open') && live && showSubscribeCard('exit')) return;
     removeSubscribeCard();
     closeMenu();
+    clearTimeout(missTimer); missTimer = 0; // العميل قفل بنفسه → منفتحش الشات عليه
     if (!callBusy()) hideCallScreen(); // مكالمة خلصت → المرة الجاية يفتح على الشات
     panel.classList.remove('mjd-open');
     root.classList.remove('mjd-opened');
@@ -2331,13 +2332,14 @@
   // callSeq: كل مكالمة ليها رقم؛ أي خطوة async راجعة من مكالمة اتقفلت بتتجاهل نفسها.
   var CALL_TARGET = '123456';       // هدف ثابت في web trunk — التوجيه الحقيقي متضبط في الـ PBX
   var CALL_RING_MS = 60000, CALL_REG_MS = 15000;
+  var CALL_GAVE_UP_MS = 15000;      // العميل قفل بعد رنّ 15 ثانية من غير رد = مكالمة فايتة
   var callEl = document.getElementById('mjd-call');
   var callStEl = document.getElementById('mjd-call-st');
   var callTimeEl = document.getElementById('mjd-call-time');
   var callMuteBtn = document.getElementById('mjd-call-mute');
   var callAudio = document.getElementById('mjd-call-au');
   var callSeq = 0, callState = 'idle', callOp = null, callSes = null, callMuted = false;
-  var callTick = 0, callWait = 0, callT0 = 0;
+  var callTick = 0, callWait = 0, callT0 = 0, callRingAt = 0, missTimer = 0;
 
   function callBusy() { return callState === 'prep' || callState === 'ring' || callState === 'live'; }
   function setCallState(st, msg) {
@@ -2371,6 +2373,22 @@
     callAudio.srcObject = null;
     callEl.classList.toggle('mjd-bad', !!bad);
     setCallState('done', msg);
+  }
+  // محدش رد: ماجد يرجع يظهر ويستلم العميل (ياخد بياناته ويحوّلها للفريق).
+  // النص ده هو العلامة اللي برومبت الـ agent بيشتغل عليها — لو اتغيّر هنا يتغيّر هناك.
+  function missedCallText() {
+    return pageLang() === 'en' ? 'I called the team from the website and no one answered.' : 'اتصلت بالفريق من الموقع ولم يرد أحد.';
+  }
+  function missedCall() {
+    if (!callBusy()) return;
+    finishCall('لم يرد أحد الآن. ماجد سيأخذ بياناتك ليعاود الفريق الاتصال بك.');
+    missTimer = setTimeout(missedToChat, 2600);
+  }
+  function missedToChat() {
+    clearTimeout(missTimer); missTimer = 0;
+    hideCallScreen();
+    subAfterReplyShown = true; // كارت الاشتراك مايقاطعش ماجد وهو بياخد البيانات
+    openPanelAndSend(missedCallText());
   }
   function loadCallSdk() {
     if (window.YSWebRTC) return Promise.resolve();
@@ -2443,7 +2461,7 @@
       callTick = setInterval(tick, 500);
     });
     ses.on('ended', function () { if (alive()) { callSes = null; finishCall('انتهت المكالمة. شكرًا لاتصالك.'); } });
-    ses.on('failed', function () { if (alive()) { callSes = null; finishCall('لم يرد أحد الآن. أعد المحاولة بعد قليل.'); } });
+    ses.on('failed', function () { if (alive()) { callSes = null; missedCall(); } });
     playCall(ses.remoteStream);
   }
   // يتنادى من ضغطة العميل مباشرة (popup / الهيدر / الكارت) — فتح الشاشة والطلب في خطوة واحدة
@@ -2454,6 +2472,7 @@
     showPanel();
     showCallScreen();
     if (callBusy()) return;
+    clearTimeout(missTimer); missTimer = 0;
     var seq = ++callSeq;
     var alive = function () { return seq === callSeq; };
     callEl.classList.remove('mjd-bad');
@@ -2474,8 +2493,9 @@
     }).then(function (phone) {
       if (!alive()) return;
       setCallState('ring', 'جارٍ الاتصال بالفريق');
+      callRingAt = Date.now();
       phone.on('newRTCSession', function (d) { hookCall(d && d.session, alive); });
-      callWait = setTimeout(function () { if (alive()) finishCall('لم يرد أحد الآن. أعد المحاولة بعد قليل.'); }, CALL_RING_MS);
+      callWait = setTimeout(function () { if (alive()) missedCall(); }, CALL_RING_MS);
       return phone.call(CALL_TARGET, { video: undefined }).then(function () {
         // بعض النسخ بتعمل الـ session من غير newRTCSession → ناخدها من phone.sessions
         var n = 0, k = setInterval(function () {
@@ -2489,12 +2509,13 @@
       console.warn('[Majed] call failed:', x);
       if (/NotAllowed|Permission/i.test(x)) finishCall('نحتاج إذن الميكروفون لنسمعك. اسمح به من إعدادات المتصفح ثم أعد المحاولة.', true);
       else if (/NotFound/i.test(x)) finishCall('لا يوجد ميكروفون متصل بهذا الجهاز.');
-      else if (/busy/.test(x)) finishCall('الخطوط مشغولة الآن. أعد المحاولة بعد قليل.');
+      else if (/busy/.test(x)) missedCall();
       else finishCall('تعذّر الاتصال. أعد المحاولة أو جرّب صفحة الاتصال.', true);
     });
   }
   // الرجوع للشات — المكالمة (لو شغالة) بتكمّل، والعدّاد بيفضل ظاهر على زر الهيدر
   function callToChat() {
+    if (missTimer) { missedToChat(); return; }
     hideCallScreen();
     startSession();
     if (!isPhone()) input.focus();
@@ -2504,7 +2525,10 @@
     document.getElementById('mjd-hcall').addEventListener('click', startCall);
     document.getElementById('mjd-cb-call').addEventListener('click', startCall);
     document.getElementById('mjd-call-again').addEventListener('click', startCall);
-    document.getElementById('mjd-call-end').addEventListener('click', function () { finishCall('انتهت المكالمة.'); });
+    document.getElementById('mjd-call-end').addEventListener('click', function () {
+      if (callState === 'ring' && Date.now() - callRingAt >= CALL_GAVE_UP_MS) missedCall();
+      else finishCall('انتهت المكالمة.');
+    });
     document.getElementById('mjd-call-chat').addEventListener('click', callToChat);
     document.getElementById('mjd-call-back').addEventListener('click', callToChat);
     document.getElementById('mjd-call-min').addEventListener('click', function () { closePanel(true); });

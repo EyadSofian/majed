@@ -121,6 +121,8 @@ function json(status, body) {
   assert.deepStrictEqual(wk.parseHandoffReason('مبيعات : يريد عرض شركات لـ 20 موظف'), { category: 'sales', summary: 'يريد عرض شركات لـ 20 موظف' });
   assert.strictEqual(wk.parseHandoffReason('Complaint: refund').category, 'complaint');
   assert.strictEqual(wk.parseHandoffReason('sales: b2b').category, 'sales');
+  assert.deepStrictEqual(wk.parseHandoffReason('مكالمة: أحمد، 0500000000'), { category: 'callback', summary: 'أحمد، 0500000000' });
+  assert.strictEqual(wk.parseHandoffReason('callback: x').category, 'callback');
   assert.deepStrictEqual(wk.parseHandoffReason('طلب موظف'), { category: '', summary: 'طلب موظف' });
   assert.deepStrictEqual(wk.parseHandoffReason(undefined), { category: '', summary: '' });
 }
